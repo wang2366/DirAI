@@ -34,6 +34,7 @@ import shutil
 import subprocess
 import threading
 import time
+import urllib.parse
 
 import dirai_config
 
@@ -56,6 +57,7 @@ FILE_MAX = 1 << 20       # files over this are left out of a Publish
 FULL_RE = re.compile(r"^(?:[a-z0-9-]+(?:\.[a-z0-9-]+)+/)?[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}$")
 HOST_RE = re.compile(r"^[a-z0-9-]+(?:\.[a-z0-9-]+)+$")
 LOGIN_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9-]{0,38}$")
+EMAIL_RE = re.compile(r"^[^@\s/?#&]+@[^@\s/?#&]+\.[A-Za-z]{2,}$")      # + add reader: look up the login behind it
 NAME_RE = re.compile(r"^[A-Za-z0-9._-]{1,80}$")
 SECRET_RE = re.compile(r"gh[pousr]_[A-Za-z0-9]{30,}|sk-ant-[A-Za-z0-9_-]{20,}|AKIA[0-9A-Z]{16}|"
                        r"-----BEGIN [A-Z ]*PRIVATE KEY-----|(?i:password|passwd|secret|api_key)\s*[=:]\s*['\"][^'\"]{6,}")
@@ -473,6 +475,35 @@ class Shares:
             if who:
                 out.append({"login": who, "role": i.get("permissions", ""), "pending": True,
                             "expired": bool(i.get("expired")), "since": (i.get("created_at") or "")[:10]})
+        return out
+
+    def find_login(self, email, full=""):
+        """[{login, name, via}] of the accounts behind an e-mail address, for + add reader (GitHub invites a
+        login, not an address): the accounts that show it as their public e-mail, then the authors of public
+        commits made with it (via: "public e-mail" or "<n> public commits"). Private addresses find nothing."""
+        email = str(email or "").strip()
+        if not EMAIL_RE.match(email):
+            return None
+        host = split_full(full)[0] if FULL_RE.match(full or "") else HOST
+        q = urllib.parse.quote(email, safe="@")
+        got = {}
+        users = gh_json("api", "search/users?q=%s+in:email&per_page=5" % q, host=host) or {}
+        for u in users.get("items") or []:
+            if isinstance(u, dict) and u.get("login"):
+                got.setdefault(u["login"], "public e-mail")
+        commits = gh_json("api", "search/commits?q=author-email:%s&per_page=50" % q, host=host) or {}
+        n = {}
+        for c in commits.get("items") or []:
+            who = (c.get("author") or {}).get("login") if isinstance(c, dict) else None
+            if who:
+                n[who] = n.get(who, 0) + 1
+        for who, k in sorted(n.items(), key=lambda x: -x[1]):
+            got.setdefault(who, "%d public commit%s" % (k, "" if k == 1 else "s"))
+        out = []
+        for login, via in list(got.items())[:5]:
+            u = gh_json("api", "users/" + login, host=host) or {}
+            if u.get("type", "User") == "User":
+                out.append({"login": login, "name": u.get("name") or "", "via": via})
         return out
 
     # --- publishing ---------------------------------------------------------------------------------
@@ -1215,7 +1246,10 @@ class Shares:
                 if rc:
                     return out
         rc, out = gh("api", "-X", "PUT", "repos/%s/collaborators/%s" % (nwo, login), "-f", "permission=pull", host=host)
-        if rc:
+        if rc:      # GitHub's 404 is the same for a login that doesn't exist: say which it is
+            if "404" in out and gh_json("api", "users/" + login, host=host) is None:
+                return ("%s has no account %s: check the spelling on their profile page, https://%s/<login> "
+                        "(the login, not their name)" % (host, login, host))
             return out
         self.job.update(invited=bool(out.strip()), url=web_url(full) + "/invitations")
         return None
@@ -1246,6 +1280,9 @@ class Shares:
         if op in ("install_gh", "gh_login", "create_repo", "add_reader"):
             why = self.fix(op, body)
             return {"error": why} if why else {"ok": True}
+        if op == "find_login":     # + add reader with an e-mail address: the GitHub logins behind it
+            got = self.find_login(body.get("email"), str(body.get("repo") or ""))
+            return {"error": "not an e-mail address"} if got is None else {"logins": got}
         if op in ("hide", "unhide"):      # off this tree's Share to list, or back; GitHub is untouched
             why = self.hide(str(body.get("repo") or ""), op == "hide")
             return {"error": why} if why else {"ok": True}

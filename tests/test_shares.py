@@ -460,6 +460,34 @@ class TestShares(unittest.TestCase):
             shares.gh_json, shares.gh = old
             self.s.job = {}
 
+    def test_find_login_from_email(self):
+        # + add reader with an e-mail address: the public-e-mail account first, then commit authors by count
+        api = {"search/users?q=ann@x.org+in:email&per_page=5": {"items": [{"login": "ann"}]},
+               "search/commits?q=author-email:ann@x.org&per_page=50": {"items": [
+                   {"author": {"login": "hd"}}, {"author": {"login": "ann"}}, {"author": {"login": "hd"}},
+                   {"author": None}, {"author": {"login": "bot"}}]},
+               "users/ann": {"name": "Ann", "type": "User"}, "users/hd": {"name": "H D", "type": "User"},
+               "users/bot": {"type": "Bot"}}
+        asked = []
+
+        def fake(*a, host=None):
+            asked.append(a[1])
+            return api.get(a[1])
+        old = shares.gh_json
+        shares.gh_json = fake
+        try:
+            r = self.s.act({"op": "find_login", "email": " ann@x.org ", "repo": FULL})
+            self.assertEqual(r, {"logins": [{"login": "ann", "name": "Ann", "via": "public e-mail"},
+                                            {"login": "hd", "name": "H D", "via": "2 public commits"}]})
+            asked[:] = []
+            self.assertEqual(self.s.act({"op": "find_login", "email": "ann@x.org&q=1"}), {"error": "not an e-mail address"})
+            self.assertEqual(self.s.act({"op": "find_login", "email": "bob"}), {"error": "not an e-mail address"})
+            self.assertEqual(asked, [])       # nothing asked of GitHub for those
+            api.clear()
+            self.assertEqual(self.s.act({"op": "find_login", "email": "nobody@x.org"}), {"logins": []})
+        finally:
+            shares.gh_json = old
+
     def test_remove_copy_only_inside_copies(self):
         origin = '{"repo": "x/y", "slug": "fit", "commit": "abc"}'
         for rel in ("copies/fit", "elsewhere/fit", "copies/plain"):

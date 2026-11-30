@@ -52,7 +52,7 @@
   // (sessionStorage); ask: the login waiting for its Invite/Cancel in the row; rmsg: a row's own message
   const store = (k, v) => { try { if (v === undefined) return JSON.parse(sessionStorage.getItem(k) || "null"); sessionStorage.setItem(k, JSON.stringify(v)); } catch (e) { return null; } };
   const typed = store("rv-share-typed") || {};
-  let ask = null, rmsg = {};
+  let ask = null, rmsg = {}, found = {};     // found: repo -> {email, logins} of an e-mail address looked up
   const LOGIN = /^[A-Za-z0-9][A-Za-z0-9-]{0,38}$/;
   const MARK = {true: ["#2f7d4a", "✓"], false: ["#c0392b", "✗"], null: ["#bbb", "–"], run: ["#c77c1e", "…"]};
   const mark = ok => { const [c, t] = MARK[ok]; return `<span class="mk" style="background:${c}">${t}</span>`; };
@@ -168,6 +168,13 @@
   function readerExtra(r) {
     const full = esc(r.full), old = (r.readers || []).filter(x => x.pending && x.expired);
     let s = rmsg[r.full] ? `<div class="err" style="margin-left:22px">${esc(rmsg[r.full])}</div>` : "";
+    const f = found[r.full];
+    if (f) s += f.logins.length ? `<div class="fix run">${esc(f.email)} belongs to:` + f.logins.map(x =>
+        `<div class="row"><button data-reinvite="${full}" data-login="${esc(x.login)}">Invite ${esc(x.login)}</button>
+          <span class="dim">${esc(x.name)}${x.name ? " · " : ""}found by ${esc(x.via)} · <a href="https://${esc((r.host || "github.com") + "/" + x.login)}" target="_blank" rel="noopener">profile</a></span></div>`).join("") +
+        `<div class="dim">Check the profile before inviting: commit e-mails aren't verified by GitHub.</div></div>` :
+      `<div class="err" style="margin-left:22px">No GitHub account shows ${esc(f.email)} (as public e-mail or on public commits).
+        Ask them for their login; with none, they sign up free at github.com/signup.</div>`;
     if (ask && ask.repo === r.full) s += `<div class="fix run">Give <b>${esc(ask.login)}</b> read access to ${esc(r.full.split("/").pop())} (every agent in it)?
       <button data-invite="${full}">Invite</button><button class="gray" data-noinvite>Cancel</button></div>`;
     if (old.length) s += `<div class="row" style="margin-left:22px"><span class="dim">expired:</span>` + old.map(x =>
@@ -178,9 +185,17 @@
   // + add reader: a GitHub login (checked here, not only on the server), then Invite/Cancel in the row
   function askReader(repo, raw) {
     const login = raw.trim().replace(/^@/, "");
-    rmsg = {}; ask = null;
-    if (!login) rmsg[repo] = "Type a GitHub login (not an e-mail address).";
-    else if (/[@.]/.test(login)) rmsg[repo] = `"${login}" isn't a GitHub login: type their login (github.com/<login>), not an e-mail address.`;
+    rmsg = {}; ask = null; found = {};
+    if (!login) rmsg[repo] = "Type a GitHub login or an e-mail address.";
+    else if (/^[^@\s]+@[^@\s]+\.[A-Za-z]{2,}$/.test(login)) {     // an e-mail address: look up the login behind it
+      rmsg[repo] = "Looking up the GitHub account of " + login + "…";
+      post({op: "find_login", email: login, repo}).then(r => {
+        delete rmsg[repo];
+        if (r.error) rmsg[repo] = r.error; else found[repo] = {email: login, logins: r.logins || []};
+        draw();
+      });
+    }
+    else if (/[@.]/.test(login)) rmsg[repo] = `"${login}" is neither a GitHub login nor an e-mail address.`;
     else if (!LOGIN.test(login)) rmsg[repo] = `"${login}" isn't a GitHub login: letters, digits and "-" only.`;
     else ask = {repo, login};
     draw();
@@ -215,7 +230,7 @@
       h += st.repos.map(r => `<div class="row"><input type="checkbox" data-repo="${esc(r.full)}" ${r.shared ? "checked" : ""}>
         <a href="${esc("https://" + (r.host || "github.com") + "/" + r.full.split("/").slice(-2).join("/") + "/settings/access")}" target="_blank" rel="noopener" title="Its collaborators on GitHub (readers and pending invitations), in a new tab"><code>${esc(r.full.split("/").pop())}</code></a> <span class="dim">${esc(where(r))}${where(r) ? " · " : ""}${esc((r.readers || []).filter(x => !x.pending).map(x => x.login).join(" · ") || (r.visibility === "internal" ? "" : "no readers yet"))}${(r.readers || []).some(x => x.pending) ? `<br><span title="Invited with the Read role; they read the repo once they accept (the invitation lasts 7 days)">pending: ${esc(r.readers.filter(x => x.pending).map(x => x.login + (x.expired ? " (expired)" : x.since ? " (invited " + x.since.slice(5) + ")" : "")).join(" · "))}</span>` : ""}</span>
         <span class="f">${r.shared ? "published " + esc((r.published || "").slice(5, 10)) + (r.changed ? " · " + r.changed + " changed" : "") : "not shared"}</span></div>
-        <div class="row" style="margin-left:22px"><input type="text" data-reader="${esc(r.full)}" placeholder="GitHub login" value="${esc(typed[r.full] || "")}"><button class="gray" data-addreader="${esc(r.full)}" title="Invite this login to the repo with GitHub's Read role: after they accept, they can see and Connect every agent in it, and can't push (Enter in the box does the same)">+ add reader</button>
+        <div class="row" style="margin-left:22px"><input type="text" data-reader="${esc(r.full)}" placeholder="login or e-mail" value="${esc(typed[r.full] || "")}"><button class="gray" data-addreader="${esc(r.full)}" title="Invite this login to the repo with GitHub's Read role: after they accept, they can see and Connect every agent in it, and can't push (Enter in the box does the same)">+ add reader</button>
           <button class="gray" data-hide="${esc(r.full)}" title="Take it off this list (in this tree only); the repo on GitHub, its agents and its readers stay">Remove from list</button></div>` + readerExtra(r)).join("");
       const hid = st.hidden || [];      // removed from the list: each can be put back
       if (hid.length) h += `<details class="dim"><summary>${hid.length} removed from this list</summary>` + hid.map(r =>
