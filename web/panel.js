@@ -245,8 +245,10 @@
   }
   // The scripts changed on the server since this tab loaded (st.ui): reload, unless that would
   // throw away a message being typed; then just say so. An open panel stays open.
+  // the Share popover (share.js) is open: a reload would close it mid-way (an invite half typed, proposal 79)
+  const shareOpen = () => { const p = document.getElementById("rv-share-pop"); return !!p && p.classList.contains("open"); };
   function stale() {
-    if (!$("rv-text").value.trim() && !schedEditing() && !files.length && !notePins.length) {
+    if (!$("rv-text").value.trim() && !schedEditing() && !files.length && !notePins.length && !shareOpen()) {
       keepOpen();
       return location.reload();
     }
@@ -1032,7 +1034,8 @@
     keepOpen();
     location.reload();
   };
-  function busyInPage() {   // the owner is selecting text in the page, or typing in a field of it
+  function busyInPage() {   // the owner is selecting text in the page, typing in a field of it, or in the Share popover
+    if (shareOpen()) return true;
     const s = window.getSelection(), a = document.activeElement, inPanel = n => n && (n.nodeType === 1 ? n : n.parentElement).closest("#rv-panel");
     return s && !s.isCollapsed && !inPanel(s.anchorNode) || a && a.matches("input,textarea,select,[contenteditable]") && !inPanel(a);
   }

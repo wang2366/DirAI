@@ -752,7 +752,9 @@ class Shares:
                 "children": [{"agent": ch, "title": page_title(os.path.join(self.root, ch, "index.html")),
                               "shared": sorted(s["targets"].get(ch, {}))} for ch in children],
                 "files": len(files), "bytes": sum(n for _, n in files), "left_out": ["%s (%s)" % (r, why) if why != "left out" else r for r, why in out][:8],
-                "warnings": self.warnings(agent, files), "job": self.job}
+                "warnings": self.warnings(agent, files),
+                # ago: seconds since the job ended (the popover shows a done "Invited …" only for a while)
+                "job": dict(self.job, ago=int(time.time() - self.job["ended"])) if "ended" in self.job else self.job}
 
     def republish_changed(self):
         """Agents set to "after each run": publish again where files changed since (each pass)."""
@@ -1094,7 +1096,8 @@ class Shares:
                 why = fn(*args)
             except Exception as e:     # a job's failure is shown in the popover, never kills the server
                 why = str(e)
-            self.job.update(state="failed" if why else "done", out=(why or self.job.get("out", ""))[-2000:])
+            self.job.update(state="failed" if why else "done", out=(why or self.job.get("out", ""))[-2000:],
+                            ended=time.time())
             self._checks = (0, None)
             self._found = (0, None)
         threading.Thread(target=go, daemon=True).start()
@@ -1200,9 +1203,22 @@ class Shares:
         return None
 
     def _add_reader(self, full, login):
+        """Invite login to the repo with GitHub's Read role. An expired invitation to them goes first: GitHub
+        doesn't send a new one over it (Re-invite in the popover). The job then holds what the popover says:
+        invited (GitHub answered 201 with the invitation) or already in (204, empty), and the link to send them."""
         host, nwo = split_full(full)
+        self.job.update(login=login, repo=full)       # the popover shows the job under that repo's row
+        for i in gh_json("api", "repos/%s/invitations" % nwo, host=host) or []:
+            who = ((i.get("invitee") or {}).get("login") or "") if isinstance(i, dict) else ""
+            if who.lower() == login.lower() and i.get("expired"):
+                rc, out = gh("api", "-X", "DELETE", "repos/%s/invitations/%d" % (nwo, int(i["id"])), host=host)
+                if rc:
+                    return out
         rc, out = gh("api", "-X", "PUT", "repos/%s/collaborators/%s" % (nwo, login), "-f", "permission=pull", host=host)
-        return None if rc == 0 else out
+        if rc:
+            return out
+        self.job.update(invited=bool(out.strip()), url=web_url(full) + "/invitations")
+        return None
 
     def hide(self, full, hidden=True):
         """Take one of your repos off this tree's Share to list (and the Connect row's "yours"), or put it back.

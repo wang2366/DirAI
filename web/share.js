@@ -20,7 +20,7 @@
   #rv-share-pop.open{display:block} #rv-share-pop h4{margin:0 0 6px;font-size:14px}
   #rv-share-pop .row{display:flex;gap:6px;align-items:baseline;margin:3px 0} #rv-share-pop .row .f{color:#666;font-size:12px;margin-left:auto}
   #rv-share-pop .fix{background:#fdecea;border:1px solid #e6b0aa;border-radius:5px;padding:6px 8px;margin:4px 0 6px 22px;font-size:12px}
-  #rv-share-pop .run{background:#fff8e1;border:1px solid #c77c1e}
+  #rv-share-pop .run{background:#fff8e1;border:1px solid #c77c1e} #rv-share-pop .ok{background:#eef7f0;border:1px solid #2f7d4a}
   #rv-share-pop code{font:11px Menlo,Consolas,monospace;background:#f3f4f6;padding:1px 3px;border-radius:3px;overflow-wrap:anywhere}
   #rv-share-pop button{padding:2px 9px;border-radius:4px;border:1px solid #2563a8;background:#2563a8;color:#fff;cursor:pointer;font:12px system-ui;margin:2px 4px 2px 0}
   #rv-share-pop button.gray{background:none;color:#222;border-color:#888} #rv-share-pop button:disabled{opacity:.5;cursor:default}
@@ -48,6 +48,12 @@
   const opened = () => document.dispatchEvent(new CustomEvent("dirai:popup", {detail: "share"}));
   document.addEventListener("dirai:popup", e => { if (e.detail !== "share") pop.classList.remove("open"); });
   let st = null, poll = null, msg = "";
+  // + add reader (proposal 79): what is typed in each repo's login box survives a redraw and a reload of the page
+  // (sessionStorage); ask: the login waiting for its Invite/Cancel in the row; rmsg: a row's own message
+  const store = (k, v) => { try { if (v === undefined) return JSON.parse(sessionStorage.getItem(k) || "null"); sessionStorage.setItem(k, JSON.stringify(v)); } catch (e) { return null; } };
+  const typed = store("rv-share-typed") || {};
+  let ask = null, rmsg = {};
+  const LOGIN = /^[A-Za-z0-9][A-Za-z0-9-]{0,38}$/;
   const MARK = {true: ["#2f7d4a", "✓"], false: ["#c0392b", "✗"], null: ["#bbb", "–"], run: ["#c77c1e", "…"]};
   const mark = ok => { const [c, t] = MARK[ok]; return `<span class="mk" style="background:${c}">${t}</span>`; };
 
@@ -128,6 +134,7 @@
     pop.classList.toggle("open");
     if (pop.classList.contains("open")) { opened(); pop.innerHTML = '<div class="dim">Checking GitHub on this machine…</div>'; load(); }
   };
+  if (store("rv-share-open")) { store("rv-share-open", 0); pill.onclick(); }
   const fixOp = op => op === "open_org" ? null : op;
   function jobBox(j, op) {
     if (!j || j.op !== op) return "";
@@ -135,9 +142,16 @@
       <button class="gray" data-copycode="${esc(j.code || "")}">Copy</button><br>2. Enter it on GitHub and approve:
       <button data-open="${esc(j.url)}">Open github.com/login/device</button><div class="dim">This turns green by itself when GitHub says yes.</div></div>`;
     if (j.state === "running") return `<div class="fix run">Running… <span class="dim">${esc(j.out || "")}</span></div>`;
-    if (j.state === "failed") return `<div class="err">Failed: ${esc(j.out)}</div>`;
+    if (j.state === "failed") return `<div class="err">Failed${j.login ? " to add " + esc(j.login) : ""}: ${esc(j.out)}</div>`;
+    // a reader added: say so (for an hour), with the link the invitee accepts at
+    if (j.state === "done" && op === "add_reader" && j.login && (j.ago || 0) < 3600) return j.invited ?
+      `<div class="fix ok">✓ Invited <b>${esc(j.login)}</b> (Read). They see the repo after they accept on GitHub, within 7 days.
+        Send them: <code>${esc(j.url)}</code> <button class="gray" data-copycode="${esc(j.url)}">Copy link</button></div>` :
+      `<div class="fix ok">✓ ${esc(j.login)} already has access to this repo: nothing to accept.</div>`;
     return "";
   }
+  // the page reloads (an agent's change to index.html, new scripts) with the popover open: it opens again
+  window.addEventListener("pagehide", () => store("rv-share-open", pop.classList.contains("open") ? 1 : 0));
   function checkRow(c, first) {
     const ok = st.job && st.job.state === "running" && c.fixes.some(f => f.op === st.job.op) ? "run" : c.ok;
     let s = `<div class="row">${mark(ok)} <span${c.ok === false ? ' style="color:#c0392b;font-weight:600"' : ""}>${c.n} ${esc(c.name)}</span><span class="f">${esc(c.ok == null ? "waits for an earlier step" : c.found)}</span></div>`;
@@ -149,8 +163,31 @@
     }
     return s;
   }
+  // under a repo's login box: its message, the Invite/Cancel for the login asked, Re-invite for expired
+  // invitations, and the add_reader job's outcome for this repo
+  function readerExtra(r) {
+    const full = esc(r.full), old = (r.readers || []).filter(x => x.pending && x.expired);
+    let s = rmsg[r.full] ? `<div class="err" style="margin-left:22px">${esc(rmsg[r.full])}</div>` : "";
+    if (ask && ask.repo === r.full) s += `<div class="fix run">Give <b>${esc(ask.login)}</b> read access to ${esc(r.full.split("/").pop())} (every agent in it)?
+      <button data-invite="${full}">Invite</button><button class="gray" data-noinvite>Cancel</button></div>`;
+    if (old.length) s += `<div class="row" style="margin-left:22px"><span class="dim">expired:</span>` + old.map(x =>
+      `<button class="gray" data-reinvite="${full}" data-login="${esc(x.login)}" title="Delete the expired invitation and send a new one (7 more days)">Re-invite ${esc(x.login)}</button>`).join("") + "</div>";
+    if (st.job && st.job.repo === r.full) s += jobBox(st.job, "add_reader");
+    return s;
+  }
+  // + add reader: a GitHub login (checked here, not only on the server), then Invite/Cancel in the row
+  function askReader(repo, raw) {
+    const login = raw.trim().replace(/^@/, "");
+    rmsg = {}; ask = null;
+    if (!login) rmsg[repo] = "Type a GitHub login (not an e-mail address).";
+    else if (/[@.]/.test(login)) rmsg[repo] = `"${login}" isn't a GitHub login: type their login (github.com/<login>), not an e-mail address.`;
+    else if (!LOGIN.test(login)) rmsg[repo] = `"${login}" isn't a GitHub login: letters, digits and "-" only.`;
+    else ask = {repo, login};
+    draw();
+  }
   function draw() {
     if (!st) return;
+    const focus = document.activeElement && pop.contains(document.activeElement) && document.activeElement.dataset.reader;
     const c = st.checks;
     let h = `<h4>Share ${esc(agent.split("/").pop() || "this tree")}</h4>`;
     // Share as: the github.com account sharing goes through on every machine, whatever this one's own login is
@@ -178,8 +215,8 @@
       h += st.repos.map(r => `<div class="row"><input type="checkbox" data-repo="${esc(r.full)}" ${r.shared ? "checked" : ""}>
         <a href="${esc("https://" + (r.host || "github.com") + "/" + r.full.split("/").slice(-2).join("/") + "/settings/access")}" target="_blank" rel="noopener" title="Its collaborators on GitHub (readers and pending invitations), in a new tab"><code>${esc(r.full.split("/").pop())}</code></a> <span class="dim">${esc(where(r))}${where(r) ? " · " : ""}${esc((r.readers || []).filter(x => !x.pending).map(x => x.login).join(" · ") || (r.visibility === "internal" ? "" : "no readers yet"))}${(r.readers || []).some(x => x.pending) ? `<br><span title="Invited with the Read role; they read the repo once they accept (the invitation lasts 7 days)">pending: ${esc(r.readers.filter(x => x.pending).map(x => x.login + (x.expired ? " (expired)" : x.since ? " (invited " + x.since.slice(5) + ")" : "")).join(" · "))}</span>` : ""}</span>
         <span class="f">${r.shared ? "published " + esc((r.published || "").slice(5, 10)) + (r.changed ? " · " + r.changed + " changed" : "") : "not shared"}</span></div>
-        <div class="row" style="margin-left:22px"><input type="text" data-reader="${esc(r.full)}" placeholder="login"><button class="gray" data-addreader="${esc(r.full)}" title="Invite this login to the repo with GitHub's Read role: after they accept, they can see and Connect every agent in it, and can't push">+ add reader</button>
-          <button class="gray" data-hide="${esc(r.full)}" title="Take it off this list (in this tree only); the repo on GitHub, its agents and its readers stay">Remove from list</button></div>`).join("");
+        <div class="row" style="margin-left:22px"><input type="text" data-reader="${esc(r.full)}" placeholder="GitHub login" value="${esc(typed[r.full] || "")}"><button class="gray" data-addreader="${esc(r.full)}" title="Invite this login to the repo with GitHub's Read role: after they accept, they can see and Connect every agent in it, and can't push (Enter in the box does the same)">+ add reader</button>
+          <button class="gray" data-hide="${esc(r.full)}" title="Take it off this list (in this tree only); the repo on GitHub, its agents and its readers stay">Remove from list</button></div>` + readerExtra(r)).join("");
       const hid = st.hidden || [];      // removed from the list: each can be put back
       if (hid.length) h += `<details class="dim"><summary>${hid.length} removed from this list</summary>` + hid.map(r =>
         `<div class="row"><code>${esc(r.full.split("/").pop())}</code>${r.shared ? " · this agent is in it" : ""}<button class="gray" data-unhide="${esc(r.full)}">Put back</button></div>`).join("") + "</details>";
@@ -203,7 +240,7 @@
       h += `<div class="sec"><button data-publish>Publish</button>` +
         (any ? `<button class="gray" data-unshare title="Remove the ticked agents from the ticked repos">Unshare…</button>` : "") +
         `<button class="gray" data-close>Cancel</button></div>`;
-      h += jobBox(st.job, "create_repo") + jobBox(st.job, "add_reader");
+      h += jobBox(st.job, "create_repo") + (st.job && st.job.repo ? "" : jobBox(st.job, "add_reader"));
     }
     if (st.copy) h += `<div class="sec"><b>A copy</b> <span class="dim">made by Copy to my tree (inside copies/)</span><br>
       <button class="gray" data-rmcopy>Remove this copy…</button> <span class="dim">the owner's repo is untouched</span></div>`;
@@ -253,10 +290,22 @@
         act({op: "hide", repo: b.dataset.hide});
     });
     pop.querySelectorAll("[data-unhide]").forEach(b => b.onclick = () => act({op: "unhide", repo: b.dataset.unhide}));
-    pop.querySelectorAll("[data-addreader]").forEach(b => b.onclick = () => {
-      const login = pop.querySelector(`[data-reader="${b.dataset.addreader}"]`).value.trim();
-      if (login && confirm(`Give ${login} read access to ${b.dataset.addreader} (every agent in it)?`)) act({op: "add_reader", repo: b.dataset.addreader, login});
+    pop.querySelectorAll("[data-reader]").forEach(i => {
+      i.oninput = () => { typed[i.dataset.reader] = i.value; store("rv-share-typed", typed); };
+      i.onkeydown = e => { if (e.key === "Enter") { e.preventDefault(); askReader(i.dataset.reader, i.value); } };
+      if (i.dataset.reader === focus) { i.focus(); i.setSelectionRange(i.value.length, i.value.length); }
     });
+    pop.querySelectorAll("[data-addreader]").forEach(b => b.onclick = () =>
+      askReader(b.dataset.addreader, pop.querySelector(`[data-reader="${b.dataset.addreader}"]`).value));
+    pop.querySelectorAll("[data-reinvite]").forEach(b => b.onclick = () => askReader(b.dataset.reinvite, b.dataset.login));
+    const inv = pop.querySelector("[data-invite]");
+    if (inv) { inv.focus(); inv.onclick = () => {
+      const {repo, login} = ask;
+      ask = null; delete typed[repo]; store("rv-share-typed", typed);
+      act({op: "add_reader", repo, login}).then(() => { if (msg) { rmsg[repo] = msg; msg = ""; draw(); } });
+    }; }
+    const noinv = pop.querySelector("[data-noinvite]");
+    if (noinv) noinv.onclick = () => { ask = null; draw(); };
     const self = pop.querySelector("[data-self]");
     const un = pop.querySelector("[data-unshare]");   // the ticked agents from the ticked repos, like Publish
     if (un) un.onclick = () => {

@@ -430,6 +430,36 @@ class TestShares(unittest.TestCase):
         self.assertEqual([(r["login"], r["pending"]) for r in got], [("ann", False), ("bob", True), ("cy", True)])
         self.assertEqual((got[1]["since"], got[1]["expired"], got[2]["expired"]), ("2026-11-19", False, True))
 
+    def test_add_reader(self):
+        # proposal 79: an expired invitation to that login is deleted first; the job says invited or already in
+        invs = [{"id": 7, "invitee": {"login": "Bob"}, "expired": True},
+                {"id": 8, "invitee": {"login": "cy"}, "expired": True}, {"id": 9, "invitee": None}]
+        calls, answer = [], {"out": '{"id": 10}'}
+
+        def fake_gh(*a, host=None, **kw):
+            calls.append(a)
+            return 0, answer["out"] if a[:3] == ("api", "-X", "PUT") else ""
+        old = shares.gh_json, shares.gh
+        shares.gh_json = lambda *a, host=None: invs if a[1] == "repos/%s/invitations" % FULL else None
+        shares.gh = fake_gh
+        try:
+            self.s.job = {}
+            self.assertIsNone(self.s._add_reader(FULL, "bob"))
+            self.assertEqual(calls, [("api", "-X", "DELETE", "repos/%s/invitations/7" % FULL),
+                                     ("api", "-X", "PUT", "repos/%s/collaborators/bob" % FULL, "-f", "permission=pull")])
+            self.assertEqual((self.s.job["login"], self.s.job["repo"], self.s.job["invited"], self.s.job["url"]),
+                             ("bob", FULL, True, "https://github.com/%s/invitations" % FULL))
+            answer["out"], calls[:] = "", []        # 204: already a collaborator, nothing to accept
+            self.assertIsNone(self.s._add_reader(FULL, "ann"))
+            self.assertEqual(len(calls), 1)
+            self.assertFalse(self.s.job["invited"])
+            # a bad login or an e-mail address never reaches GitHub
+            self.assertEqual(self.s.act({"op": "add_reader", "repo": FULL, "login": "bob@x.org"}),
+                             {"error": "give a GitHub login, e.g. alice"})
+        finally:
+            shares.gh_json, shares.gh = old
+            self.s.job = {}
+
     def test_remove_copy_only_inside_copies(self):
         origin = '{"repo": "x/y", "slug": "fit", "commit": "abc"}'
         for rel in ("copies/fit", "elsewhere/fit", "copies/plain"):
