@@ -587,14 +587,33 @@ class Shares:
             slug, i = "%s-%d" % (base, i), i + 1
         return slug
 
+    def copy_origin(self, agent):
+        """(folder, its .dirai-origin) of the copy this agent belongs to: the agent's own .dirai-origin, or else
+        the nearest one in a folder above it (a child of a copied parent, e.g. copies/improvement/agent-notes).
+        (None, None) if it isn't in a copy."""
+        parts = [p for p in os.path.normpath(agent or ".").split(os.sep) if p not in ("", ".")]
+        for i in range(len(parts), 0, -1):
+            d = "/".join(parts[:i])
+            p = os.path.join(self.root, d, ".dirai-origin")
+            if os.path.isfile(p):
+                o = dirai_config.load_json(p, None)
+                return d, (o if isinstance(o, dict) else None)
+        return None, None
+
     def origin_slug(self, agent, full):
         """A copy (Copy to my tree) published to the repo it came from goes back to its place there: the
-        slug in its .dirai-origin (e.g. fit/demo for a child), if that names this repo and a safe path."""
-        o = dirai_config.load_json(os.path.join(self.root, agent, ".dirai-origin"), None)
+        slug in its .dirai-origin (e.g. fit/demo for a child), if that names this repo and a safe path. A
+        child inside a copied parent goes to its path below the parent's place (fit/demo for copies/fit/demo),
+        not to a new top-level folder."""
+        d, o = self.copy_origin(agent)
         if not isinstance(o, dict) or o.get("repo") != full or not isinstance(o.get("slug"), str):
             return None
-        parts = o["slug"].split("/")
-        return o["slug"] if all(p and p == clean_name(p) for p in parts) else None
+        if not all(p and p == clean_name(p) for p in o["slug"].split("/")):
+            return None
+        below = os.path.relpath(os.path.normpath(agent), d)
+        if below == ".":
+            return o["slug"]
+        return o["slug"] + "/" + "/".join(clean_name(p) for p in below.split(os.sep))
 
     def changed(self, agent, full, slug):
         """How many files differ between the folder and what was published (None: not published here)."""
@@ -635,7 +654,7 @@ class Shares:
         t = s["targets"].get(agent, {}).get(full) or {}
         base = t.get("commit") if t.get("slug") == slug else None
         if base is None and self.origin_slug(agent, full) == slug:
-            base = (dirai_config.load_json(os.path.join(self.root, agent, ".dirai-origin"), {}) or {}).get("commit")
+            base = (self.copy_origin(agent)[1] or {}).get("commit")      # its own copy's, or its copied parent's
         if base is None:
             return Clash("%s in %s already holds an agent this folder didn't publish: publishing %s there would "
                          "replace it" % (slug, full, agent))
@@ -705,17 +724,53 @@ class Shares:
                         continue
                 head = git(clone, "rev-parse", "--short", "HEAD")[1]
                 now = time.strftime("%Y-%m-%dT%H:%M:%S")
+                parents = set()
                 for a, slug in todo:
                     s["targets"].setdefault(a, {})[full] = {"slug": slug, "commit": head, "published": now}
-                    if self.origin_slug(a, full) == slug:
-                        # a copy that went back: its origin is now this commit, so it isn't shown
-                        # as "a newer version" of itself
-                        p = os.path.join(self.root, a, ".dirai-origin")
-                        o = dirai_config.load_json(p, {})
-                        o["commit"] = git(clone, "log", "-1", "--format=%H", "--", "agents/" + slug)[1]
-                        dirai_config.save_json(p, o, indent=1)
+                    if self.origin_slug(a, full) != slug:
+                        continue
+                    d = self.copy_origin(a)[0]
+                    if d != os.path.normpath(a):
+                        parents.add(d)       # a child of a copied parent went back: see catch_up
+                        continue
+                    # a copy that went back: its origin is now this commit, so it isn't shown
+                    # as "a newer version" of itself
+                    p = os.path.join(self.root, a, ".dirai-origin")
+                    o = dirai_config.load_json(p, {})
+                    o["commit"] = git(clone, "log", "-1", "--format=%H", "--", "agents/" + slug)[1]
+                    dirai_config.save_json(p, o, indent=1)
+                for d in sorted(parents - {os.path.normpath(a) for a, _ in todo}):
+                    self.catch_up(d, clone)
             self.save(s)
             return errors
+
+    def catch_up(self, d, clone):
+        """After a child of the copy d went back alone: if every file that changed in the repo under the copy's
+        place since its .dirai-origin commit is now the same here as there (only what this Publish sent), move
+        that commit up, so the copy isn't shown "a newer version" made of its own child. Otherwise leave it:
+        the owner changed something too, and Update shows it."""
+        p = os.path.join(self.root, d, ".dirai-origin")
+        o = dirai_config.load_json(p, None)
+        if not isinstance(o, dict) or not o.get("commit") or not isinstance(o.get("slug"), str):
+            return
+        pre = "agents/%s/" % o["slug"]
+        rc, names = git(clone, "diff", "--name-only", o["commit"], "HEAD", "--", pre)
+        if rc:
+            return
+        for n in names.splitlines():
+            if not n.startswith(pre):
+                return
+            r = subprocess.run(["git", "show", "HEAD:" + n], cwd=clone, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+            theirs = r.stdout if r.returncode == 0 else None
+            try:
+                with open(os.path.join(self.root, d, n[len(pre):]), "rb") as f:
+                    mine = f.read()
+            except OSError:
+                mine = None
+            if mine != theirs:
+                return
+        o["commit"] = git(clone, "log", "-1", "--format=%H", "--", pre.rstrip("/"))[1]
+        dirai_config.save_json(p, o, indent=1)
 
     def inside(self, s, agent, full):
         """The agents published inside this one's folder in this repo (its children, theirs, ...), and its

@@ -249,6 +249,46 @@ class TestShares(unittest.TestCase):
         self.assertEqual(self.s.act({"op": "publish", "repos": [FULL]}, "copies/x"), {"ok": True})
         self.assertEqual(self.s.state()["targets"]["copies/x"][FULL]["slug"], "x")
 
+    def test_child_of_a_copy_goes_back_inside_its_parent(self):
+        # another tree copies fit (with its child demo) and publishes demo from demo's own Share panel:
+        # it goes back to fit/demo, not to a new top-level demo/ beside it
+        self.s.act({"op": "publish", "repos": [FULL], "children": ["proj/fit/demo"]}, "proj/fit")
+        me = shares.Shares(util.new_tree("me"))
+        ready(me)
+        self.assertIsNone(me.connect(FULL))
+        self.assertIsNone(me.copy("www/shares/%s/agents/fit" % FULL, "copies/fit"))
+        self.assertEqual(me.copy_origin("copies/fit/demo")[0], "copies/fit")
+        self.assertEqual(me.origin_slug("copies/fit/demo", FULL), "fit/demo")
+        self.assertIsNone(me.origin_slug("copies/fit/demo", "someone/else_agent_repo"))
+        util.write(os.path.join(me.root, "copies/fit/demo/index.html"), "<h1>Demo, mine</h1>")
+        self.assertEqual(me.act({"op": "publish", "repos": [FULL]}, "copies/fit/demo"), {"ok": True})
+        self.assertEqual(me.state()["targets"]["copies/fit/demo"][FULL]["slug"], "fit/demo")
+        mine = os.path.join(me.clone_dir(FULL, mine=True), "agents")
+        self.assertFalse(os.path.exists(os.path.join(mine, "demo")))
+        with open(os.path.join(mine, "fit/demo/index.html")) as f:
+            self.assertEqual(f.read(), "<h1>Demo, mine</h1>")
+        self.assertFalse(os.path.exists(os.path.join(me.root, "copies/fit/demo/.dirai-origin")))   # still part of fit's copy
+        # the parent's copy only lacked what demo just sent: it moves up, so no "newer version" of itself
+        self.assertIsNone(me.fetch(FULL))
+        self.assertEqual(me.origin("copies/fit")["files"], [])
+        # a child made in the copy goes inside the parent's place too
+        util.write(os.path.join(me.root, "copies/fit/extra/index.html"), "<h1>Extra</h1>")
+        self.assertEqual(me.act({"op": "publish", "repos": [FULL]}, "copies/fit/extra"), {"ok": True})
+        self.assertEqual(me.state()["targets"]["copies/fit/extra"][FULL]["slug"], "fit/extra")
+        # the owner's next Publish of demo would replace what the copy sent there: asked first (a Clash)
+        util.write(os.path.join(self.root, "proj/fit/demo/index.html"), "<h1>Demo, owner v2</h1>")
+        r = self.s.act({"op": "publish", "repos": [FULL], "children": ["proj/fit/demo"]}, "proj/fit")
+        self.assertTrue(r.get("clash"), r)
+        # and the whole copy, parent and children ticked, goes back to fit/ without a Clash (E10)
+        me2 = shares.Shares(util.new_tree("me2"))
+        ready(me2)
+        self.assertIsNone(me2.connect(FULL))
+        self.assertIsNone(me2.copy("www/shares/%s/agents/fit" % FULL, "copies/fit"))
+        util.write(os.path.join(me2.root, "copies/fit/fit.py"), "print(3)\n")
+        self.assertEqual(me2.act({"op": "publish", "repos": [FULL], "children": ["copies/fit/demo", "copies/fit/extra"]},
+                                 "copies/fit"), {"ok": True})
+        self.assertEqual(sorted(t[FULL]["slug"] for t in me2.state()["targets"].values()), ["fit", "fit/demo", "fit/extra"])
+
     def test_slugs_stay_unique(self):
         util.write(os.path.join(self.root, "other/fit/index.html"), "<h1>Other</h1>")
         self.s.act({"op": "publish", "repos": [FULL]}, "proj/fit")
