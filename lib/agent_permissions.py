@@ -286,9 +286,11 @@ def path_grants(text, root, scope):
 
 
 def shared_grants(grants, mode="read"):
-    """The part of a colleague's grants an agent gets too: for a read-only colleague all but edits,
-    so its folder and files stay read-only; for a writable one ("own", "all") all of them (for "own",
-    the run's --disallowedTools still keeps the agents inside it read-only)."""
+    """The part of a colleague's grants an agent gets too: none for a "card" colleague (the default);
+    for a "read" one all but edits, so its folder and files stay read-only; for a writable one ("own",
+    "all") all of them (for "own", the run's --disallowedTools still keeps the agents inside it read-only)."""
+    if mode == "card":
+        return []
     return list(grants) if mode in ("own", "all") else [r for r in grants if not r.startswith("Edit(")]
 
 

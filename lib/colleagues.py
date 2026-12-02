@@ -17,12 +17,18 @@ from dirai_config import within
 PROMPT_MAX = 8        # colleagues whose cards go in a run's instructions
 FIELD_MAX = 300       # characters of each card field there
 CARD_END_RE = re.compile(rb"<!--\s*/dirai:card\s*-->", re.I)
-# What the agent may do in a colleague's folder (st["coll_mode"][rel]; missing = "read"), cycled by a
-# click on its chip: read it; "own": also edit its own files, not the folders of agents inside it;
-# "all": edit all of it. A colleague with no agents inside goes read -> own -> read.
-MODES = ("read", "own", "all")
+# What the agent may do in a colleague's folder (st["coll_mode"][rel]; missing = "read", the state of
+# colleagues added before "card" existed), cycled by a click on its chip: "card": read its card and files,
+# and get none of its granted permissions (the default for a new colleague, improvement/agent-notes Q3);
+# "read": the same, and it also gets that agent's grants (not its edits); "own": also edit its own files,
+# not the folders of agents inside it; "all": edit all of it. card -> read -> own -> all -> card; a
+# colleague with no agents inside skips all.
+MODES = ("card", "read", "own", "all")
+READ_ONLY = ("card", "read")
+DEFAULT_MODE = "card"
 PRUNE = {".git", "node_modules", "__pycache__", ".claude", ".venv", "venv", "site-packages"}
-MODE_SAYS = {"read": "read-only", "own": "may edit its own files, not the folders of the agents inside it",
+MODE_SAYS = {"card": "read-only, none of its permissions", "read": "read-only, shares its permissions",
+             "own": "may edit its own files, not the folders of the agents inside it",
              "all": "may edit everything in its folder"}
 
 
@@ -62,13 +68,15 @@ def has_nested(root, rel):
 
 
 def next_mode(root, rel, mode):
-    """The state a click on the chip moves to: read -> own -> all -> read; own -> read for a
+    """The state a click on the chip moves to: card -> read -> own -> all -> card; own -> card for a
     colleague with no agents inside (own is all of it already)."""
+    if mode == "card":
+        return "read"
     if mode == "read":
         return "own"
     if mode == "own" and has_nested(root, rel):
         return "all"
-    return "read"
+    return "card"
 
 
 def parse_link(link, root, agent):
@@ -126,18 +134,18 @@ def prompt_block(root, rels, card_py, modes=None):
     """The part of a run's instructions about its colleagues and what their cards say ("" if none).
     A writable one (modes[rel] own or all) says so first: every one stays in the block."""
     modes = modes or {}
-    rels = sorted(rels, key=lambda r: modes.get(r, "read") == "read")
+    rels = sorted(rels, key=lambda r: modes.get(r, "read") in READ_ONLY)     # stable: the given order otherwise
     lines = []
     for i, rel in enumerate(rels):
         mode = modes.get(rel, "read")
-        if i >= PROMPT_MAX and mode == "read":
+        if i >= PROMPT_MAX and mode in READ_ONLY:
             break
         d = folder(root, rel)
         try:
             card = dirai_card.extract(d)
         except OSError:
             continue        # gone: the panel shows it struck through
-        says = "" if mode == "read" else "%s; don't delete there, and list what you changed in your reply. " % MODE_SAYS[mode]
+        says = "" if mode in READ_ONLY else "%s; don't delete there, and list what you changed in your reply. " % MODE_SAYS[mode]
         if card is None:
             lines.append("- %s: %sno summary card; read its index.html" % (d, says))
             continue
@@ -147,7 +155,7 @@ def prompt_block(root, rels, card_py, modes=None):
             lines.append("  results: " + cut(json.dumps(card["results"]), 2 * FIELD_MAX))
     if not lines:
         return ""
-    more = len(rels) - max(PROMPT_MAX, sum(modes.get(r, "read") != "read" for r in rels))
+    more = len(rels) - max(PROMPT_MAX, sum(modes.get(r, "read") not in READ_ONLY for r in rels))
     return ("\n\nYour colleagues: other agents of this tree the owner lets you read, read-only (never write "
             "to their folders) unless the line says what you may edit. Their summary cards, as of this run, follow; for more, run "
             "\"python3 %s <folder>\" or read their index.html.\n%s%s" % (

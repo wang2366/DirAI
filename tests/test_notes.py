@@ -392,5 +392,74 @@ class NotesBrowserTest(unittest.TestCase):
         self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
 
 
+class TeamTest(RequestsTest):
+    """The "card" colleague mode (no grants, the default) and the manager view (improvement/agent-notes
+    Q3, M1-M4): the team is every agent linked by requests, hop by hop, and joins as card colleagues."""
+    def link(self, a, b):
+        self.assertEqual(self.ask(a, b, "please %s" % b).returncode, 0)
+        x = [x for x in self.drafts(a) if x["to"] == b][-1]
+        self.assertEqual(self.rv.send_request(a, [x["id"]]), (1, []))
+
+    def test_card_is_default_and_shares_no_grants(self):
+        self.assertIsNone(self.rv.add_colleague("a", "b"))
+        self.assertEqual(self.st("a")["coll_mode"], {"b": "card"})
+        with self.rv._edit("b") as st:
+            st["grants"] = ["Bash(make:*)", "Edit(/x/**)"]
+        data = self.rv._load()
+        self.assertEqual(self.rv._grants(data, "a", data["a"]), [])                     # card: none of b's
+        self.assertIsNone(self.rv.set_colleague_mode("a", "b", "read"))
+        data = self.rv._load()
+        self.assertEqual(self.rv._grants(data, "a", data["a"]), ["Bash(make:*)"])       # read: as before, no edits
+        self.assertEqual(agents.colleagues.next_mode(self.root, "b", "card"), "read")
+        self.assertEqual(agents.colleagues.next_mode(self.root, "b", "own"), "card")    # no agents inside b
+        with self.rv._edit("c") as st:                                                    # added before "card": read
+            st["colleagues"] = ["d"]
+        self.assertEqual(self.rv.state("c")["colleagues"][0]["mode"], "read")
+
+    def test_walk_until_no_new_link(self):
+        self.link("a", "b")
+        self.link("b", "c")             # c is 2 hops from a; d is linked to nobody
+        self.assertIsNone(self.rv.team("a"))                                              # not a manager yet
+        self.rv.set_manager("a", True)
+        view = self.rv.team("a")
+        self.assertEqual([(n["path"], n["hops"]) for n in view["nodes"]], [("a", 0), ("b", 1), ("c", 2)])
+        self.assertEqual([(e["a"], e["b"], [x["n"] for x in e["entries"]]) for e in view["edges"]], [("a", "b", [1]), ("b", "c", [2])])   # b's note 1 is a's request
+        st = self.st("a")
+        self.assertEqual((st["colleagues"], st["team"], st["coll_mode"]), (["b", "c"], ["b", "c"], {"b": "card", "c": "card"}))
+        self.assertEqual(self.rv._begin("a")[3], ["b", "c"])                              # nearest first
+
+    def test_remove_stays_removed_and_off_keeps_yours(self):
+        self.rv.add_colleague("a", "d")
+        self.link("a", "b")
+        self.rv.set_manager("a", True)
+        self.assertTrue(self.rv.remove_colleague("a", "b"))
+        self.rv.team("a")
+        st = self.st("a")
+        self.assertEqual((st["colleagues"], st["team_removed"]), (["d"], ["b"]))          # Q4: not back at the next walk
+        self.assertTrue([n for n in self.rv.team("a")["nodes"] if n["path"] == "b"][0]["removed"])
+        self.assertTrue(self.rv.team_add_back("a", "b"))
+        self.assertEqual(self.st("a")["colleagues"], ["d", "b"])
+        self.rv.set_manager("a", False)
+        st = self.st("a")
+        self.assertEqual((st["colleagues"], st.get("team"), st.get("manager")), (["d"], None, None))
+
+    def test_manager_run_starts_with_team_status(self):
+        self.link("a", "b")
+        self.rv.set_manager("a", True)
+        self.assertEqual(self.ask("b", "c", "more data").returncode, 0)                  # b has a draft waiting
+        block = self.rv.team_status_block("a")
+        self.assertIn("You are a manager", block)
+        self.assertIn(os.path.join(self.root, "b") + " (1 hop): ", block)
+        self.assertIn("1 request draft to send", block)
+        self.assertEqual(self.rv.team_status_block("b"), "")                              # not a manager
+        self.rv.queue, self.rv.running = [], self.rv.running + 1
+        reply = {"role": "claude", "time": agents.now(), "text": "ok"}
+        with mock.patch.object(self.rv, "_attempt", return_value=(reply, None, [], "s1")) as at, \
+                mock.patch.object(self.rv, "_jobs_to_wait_for", return_value=[]):
+            self.rv._run("a", "hello")
+        self.assertTrue(at.call_args[0][1].startswith("You are a manager"))
+        self.assertTrue(at.call_args[0][1].endswith("hello"))
+
+
 if __name__ == "__main__":
     unittest.main()

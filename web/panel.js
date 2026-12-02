@@ -173,6 +173,16 @@
   .rv-rchip.done,.rv-rchip.rejected{opacity:.7}
   .rv-rentry{margin-top:6px;padding-top:4px;border-top:1px solid #e0b400} .rv-rentry.done,.rv-rentry.rejected{opacity:.75}
   .rv-rlink{cursor:pointer;color:#c62828;font-weight:600}
+  #rv-mgr{margin:0 4px;padding:1px 8px;border:1px solid #aaa;border-radius:11px;background:#fff;color:#666;font:12px system-ui;cursor:pointer}
+  #rv-mgr.on{background:#fbf0d9;border-color:#a86b00;color:#a86b00;font-weight:600}
+  .rv-coll.card{background:#eef4ff} .rv-coll.card button.rv-cname{color:#2563a8} .rv-tteam{font-size:10.5px;color:#a86b00;margin-left:3px}
+  #rv-team{margin:8px 0;padding:6px 8px;border:1px solid #a86b00;border-radius:6px;background:#fffdf7;font:13px system-ui}
+  #rv-team svg{display:block;max-width:100%;height:auto} #rv-team .rv-tn,#rv-team .rv-te{cursor:pointer}
+  #rv-team .rv-tn:hover rect.box{stroke-width:2.6} #rv-team .rv-te:hover rect{stroke-width:2}
+  #rv-teampop{position:absolute;z-index:99999;display:none;max-width:360px;max-height:60vh;overflow:auto;padding:6px 9px;border:1px solid #a86b00;
+    border-radius:6px;background:#fffdf7;color:#1d1d1f;font:13px/1.4 system-ui;box-shadow:0 4px 14px rgba(0,0,0,.2);word-wrap:break-word}
+  #rv-teampop .rv-row button{font-size:12px;padding:2px 8px} #rv-teampop pre{white-space:pre-wrap;margin:3px 0;font-size:12px;background:#fff;padding:3px;border:1px solid #eee}
+  #rv-teampop .rv-tsec{margin-top:6px;padding-top:4px;border-top:1px dashed #a86b00}
   .rv-nitem{display:flex;gap:6px;align-items:baseline;margin-top:3px;line-height:20px}
   #rv-notelist{max-height:92px;overflow-y:auto;overscroll-behavior:contain}   /* 4 rows, then it scrolls */
   .rv-nitem b{min-width:16px;text-align:center;border-radius:8px;background:#e0b400;color:#fff;font-size:11px}
@@ -232,8 +242,9 @@
   const esc = s => s.replace(/[&<>]/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;"}[c]));
   const attr = s => esc(s).replace(/"/g, "&quot;");   // for a value in an attribute
   // another agent's name (its folder, relative to the tree) as a link to its page, in a new tab
-  const agentLink = rel => `<a class="rv-alink" href="${attr("/" + rel.split("/").map(encodeURIComponent).join("/") + "/index.html")}" ` +
-    `target="_blank" rel="noopener" title="Open ${attr(rel)}'s page in a new tab">${esc(rel)}</a>`;
+  // short: show only its last folder name (the full path stays in the tooltip)
+  const agentLink = (rel, short) => `<a class="rv-alink" href="${attr("/" + rel.split("/").map(encodeURIComponent).join("/") + "/index.html")}" ` +
+    `target="_blank" rel="noopener" title="Open ${attr(rel)}'s page in a new tab">${esc(short ? rel.split("/").pop() : rel)}</a>`;
 
   // An open panel stays open across a reload, at the same place in the thread
   function keepOpen() {
@@ -286,7 +297,7 @@
       const box = $("rv-thread"), top = box.scrollTop, wasAtEnd = atEnd(box);
       const opened = [...box.querySelectorAll(".rv-sel")].map(d => d.open);   // keep expanded quotes expanded
       box.innerHTML = (st.thread.map(m => m.role === "ask" ? askHtml(m) :
-        `<div class="rv-msg rv-${m.role}"><div class="rv-meta">${m.from ? "from " + m.from.split(", ").map(agentLink).join(", ") + ", sent by you" : m.role}${m.scheduled ? " (scheduled" + (/^(hour|day|week)$/.test(m.scheduled) ? ", every " : ": ") + m.scheduled + ")" : ""}${m.later ? " (sent later, held for " + m.later + ")" : ""}${m.model ? " (" + m.model + ")" : ""} · ${m.time}${m.cost != null ? " · $" + m.cost : ""}</div>${m.selection ? selHtml(m.selection) : ""}${m.notes ? notesHtml(m.notes) : ""}${m.notes_result ? notesResultHtml(m.notes_result) : ""}${m.requests ? requestLinksHtml(m.requests) : ""}${m.role === "claude" ? replyHtml(m) : m.from && m.text ? answersHtml(m.text) : esc(m.text)}</div>`
+        `<div class="rv-msg rv-${m.role}"><div class="rv-meta">${m.from ? "from " + m.from.split(", ").map(f => agentLink(f, true)).join(", ") + ", sent by you" : m.role}${m.scheduled ? " (scheduled" + (/^(hour|day|week)$/.test(m.scheduled) ? ", every " : ": ") + m.scheduled + ")" : ""}${m.later ? " (sent later, held for " + m.later + ")" : ""}${m.model ? " (" + m.model + ")" : ""} · ${m.time}${m.cost != null ? " · $" + m.cost : ""}</div>${m.selection ? selHtml(m.selection) : ""}${m.notes ? notesHtml(m.notes) : ""}${m.notes_result ? notesResultHtml(m.notes_result) : ""}${m.requests ? requestLinksHtml(m.requests) : ""}${m.role === "claude" ? replyHtml(m) : m.from && m.text ? answersHtml(m.text) : esc(m.text)}</div>`
       ).join("") || (inbox.length ? "" : '<div class="rv-meta">No comments yet.</div>')) + inboxHtml(inbox, busy);
       box.querySelectorAll(".rv-sel").forEach((d, i) => d.open = !!opened[i]);
       markBroken(box);
@@ -342,9 +353,12 @@
     // colleagues: a chip per agent this one may read; a click on its name moves it to the next state
     // (green read → light red ✎ edit its own files → dark red ✎✎ edit everything, asked first → read),
     // ↗ opens its page, ✕ removes it
-    const colls = st.colleagues || [];
+    const colls = st.colleagues || [], team = new Set(st.team || []);
     $("rv-collsum").textContent = "Colleagues" + (colls.length ? " (" + colls.length + ")" : "");
-    const collKey = JSON.stringify(colls);
+    const collKey = JSON.stringify([colls, st.team]);
+    // the ★ Manager switch (improvement/agent-notes M1) sits in the Requests bar; its Team section under it
+    if (!!st.manager !== render.manager) render.manager = !!st.manager, renderRequests();
+    teamTick(!!st.manager);
     // a chip shows the folder name, or as many trailing path parts as it takes to tell same-named colleagues apart
     const tail = (p, k) => p.split("/").slice(-k).join("/");
     const chipName = p => {
@@ -356,7 +370,8 @@
       const mode = c.mode || "read", name = chipName(c.path);
       return `<span class="rv-coll ${mode}${c.gone ? " gone" : ""}">` +
         `<button class="rv-cname" data-mode="${attr(c.path)}" data-next="${attr(c.next || "own")}" title="${attr(c.path || "the tree's top agent")}${c.gone ? " (gone)" : ""}: ` +
-        `${COLL_SAYS[mode]}. Click: ${COLL_SAYS[c.next || "own"]} (from its next run)">${COLL_MARK[mode]}${esc(name)}</button>` +
+        `${COLL_SAYS[mode]}${team.has(c.path) ? " (team: linked by requests; × keeps it out)" : ""}. Click: ${COLL_SAYS[c.next || "own"]} (from its next run)">` +
+        `${COLL_MARK[mode]}${esc(name)}${team.has(c.path) ? '<i class="rv-tteam">team</i>' : ""}</button>` +
         `<a href="${attr(c.url)}" title="Open its page">↗</a><button data-coll="${attr(c.path)}" title="Remove">&times;</button></span>`;
     }).join("");
     // the agent's own grants, collapsed at the end of its summary card (colleagues' are on their pages);
@@ -449,8 +464,10 @@
   const SAID = {allow: "✅ Allowed", always: "✅ Allowed, and always for this agent from now on", deny: "⛔ Denied",
     timeout: "⛔ Denied: no answer within the run's waiting limit", ended: "Not answered: the run ended",
     withdrawn: "Withdrawn by Claude"};
-  const COLL_SAYS = {read: "read-only", own: "may edit its own files, not the agents inside it",
-    all: "may edit everything in its folder"}, COLL_MARK = {read: "", own: "✎ ", all: "✎✎ "};
+  const COLL_SAYS = {card: "reads its card and files; gets none of its permissions",
+    read: "reads its card and files, and gets its granted permissions (not its edits)",
+    own: "may edit its own files, not the agents inside it",
+    all: "may edit everything in its folder"}, COLL_MARK = {card: "📄 ", read: "", own: "✎ ", all: "✎✎ "};
   function askHtml(m) {
     // once_only: some of it can't recur (a line of an inline script), so Always allow wouldn't keep it
     const always = (m.rules || []).length > 0;
@@ -1548,7 +1565,9 @@
     const k = pageNotes().filter(n => n.state === "done").length;
     if (k && confirm(`Delete the ${k} done note${k === 1 ? "" : "s"} and the agent's answers on them?`)) noteApi({op: "clear"});
   };
-  const notesHtml = list => `<details class="rv-sel"><summary>📌 Sticky note${list.length === 1 ? "" : "s"} ${list.map(n => n.n).join(", ")}</summary>` +
+  const notesHtml = list => `<details class="rv-sel"><summary>${list.every(n => n.from) ?
+      `✉ Request${list.length === 1 ? "" : "s"} ${list.map(n => n.n).join(", ")} from ${[...new Set(list.map(n => n.from))].map(f => agentLink(f, true)).join(", ")}` :
+      `📌 Sticky note${list.length === 1 ? "" : "s"} ${list.map(n => n.n).join(", ")}`}</summary>` +
     list.map(n => `<div class="rv-quote"><b>${n.n}</b> “${esc(n.text)}”${n.note ? "\n→ " + esc(n.note) : ""}</div>`).join("") + "</details>";
   // Requests between agents (proposal 77; notes.py entries with "to": this agent asks, "from": it is asked).
   // They aren't on the page's text, so they sit in a Requests bar under the summary card: one chip per
@@ -1556,6 +1575,8 @@
   // Reject; on a Send all group not all in: "k of n in · Deliver now". The chat links a run's new drafts here.
   const REQ_SAYS = {draft: "draft: waiting for your Send", sent: "sent, waiting for the answer", done: "answered",
     open: "answered open", rejected: "rejected by you"};
+  // the chip's short label (the full one is in its pop-up and tooltip)
+  const REQ_SHORT = {draft: "needs your Send", sent: "waiting", done: "answered", open: "answered: open", rejected: "rejected"};
   let reqInfo = {};    // state's request_info: {agent: other agents with open requests to it} (R12)
   const other = n => n.to || n.from;
   const groupOf = n => n.group ? noteList.filter(x => x.to && x.group === n.group) : [];
@@ -1565,9 +1586,9 @@
     return n.noanswer ? "no answer" : (n.from && n.state === "sent" ? "sent to this agent" : REQ_SAYS[n.state] || n.state);
   }
   function renderRequests() {
-    const reqs = noteList.filter(isReq);
+    const reqs = noteList.filter(isReq), mgr = !!(state && state.manager);
     let bar = $("rv-requests");
-    if (!reqs.length) return bar && bar.remove();
+    if (!reqs.length && !mgr) return bar && bar.remove();     // no requests, no team: nothing to manage
     if (!bar) {
       bar = document.createElement("div"), bar.id = "rv-requests";
       const card = document.getElementById("dirai-card");
@@ -1578,18 +1599,22 @@
     const drafts = reqs.filter(n => n.to && n.state === "draft");
     bar.innerHTML = `<b title="Requests between this agent and others: hover or tap one">Requests</b>` + Object.keys(pairs).sort().map(o => {
       const last = pairs[o][pairs[o].length - 1];
-      return `<span class="rv-rchip ${last.state}" data-pair="${attr(o)}">${last.to ? "→" : "←"} ${agentLink(o)} · ${esc(reqSays(last))}</span>`;
-    }).join("") + (drafts.length > 1 ? `<button data-rop="sendall" title="Send all drafts; their answers come back together, when all are in">Send all (${drafts.length})</button>` : "");
+      const says = reqSays(last), short = says === REQ_SAYS[last.state] ? REQ_SHORT[last.state] || says : says;
+      return `<span class="rv-rchip ${last.state}" data-pair="${attr(o)}" title="${attr((last.to ? "This agent asked " : "Asked by ") + o + ": " + says)}">` +
+        `${last.to ? "→" : "←"} ${agentLink(o, true)} <i>${esc(short)}</i></span>`;
+    }).join("") + (drafts.length > 1 ? `<button data-rop="sendall" title="Send all drafts; their answers come back together, when all are in">Send all (${drafts.length})</button>` : "") +
+      `<button id="rv-mgr" class="${mgr ? "on" : ""}" title="${mgr ? "Manager on: the Team below shows every agent linked to this one by requests. Click to turn it off (the team leaves its colleagues)"
+        : "Manager: see every agent linked to this one by requests, and approve or unblock them from here. They also become its read-only colleagues (none of their permissions)"}">${mgr ? "★" : "☆"} Manager</button>`;
   }
   function entryHtml(n) {
     const g = groupOf(n), k = g.filter(x => x.arrived).length, info = n.to && n.state === "draft" && (reqInfo[n.to] || []);
     const thread = n.thread && n.thread.length ? n.thread : n.answer ? [{who: n.to, text: n.answer, at: n.at}] : [];
-    return `<div class="rv-rentry ${n.state}" data-rid="${attr(n.id)}"><div class="rv-meta">${n.to ? "To" : "From"} ${agentLink(other(n))} · #${n.n} · ${esc(reqSays(n))} · ${esc(n.created || "")}</div>` +
+    return `<div class="rv-rentry ${n.state}" data-rid="${attr(n.id)}"><div class="rv-meta"><b>${n.to ? "→ To" : "← From"}</b> · #${n.n} · ${esc(reqSays(n))} · ${esc(n.created || "")}</div>` +
       esc(n.note) + (n.about ? `<div class="rv-meta">about ${esc(n.about)}${n.text ? ": “" + esc(noteQuote(n, 80)) + "”" : ""}</div>` : "") +
       (n.reason ? `<div class="rv-meta">Your reason: ${esc(n.reason)}</div>` : "") +
-      thread.map(e => `<div class="rv-nans ${e.who === "owner" ? "owner" : "agent"}"><b>${e.who === "owner" ? "You" : e.who === "agent" ? "This agent" : agentLink(e.who)}${e.state ? " (" + esc(e.state) + ")" : ""}:</b> ${jumpLinks(e.text)}</div>`).join("") +
-      (info && info.length ? `<div class="rv-meta">${agentLink(n.to)} also has open requests from ${info.map(agentLink).join(", ")}: check they don't clash.</div>` : "") +
-      (n.to && n.state === "draft" ? `<div class="rv-row"><button data-rop="send" class="primary" title="Send it to ${attr(n.to)}: one message starts its run (queued if it is busy)">Send ▸ ${esc(n.to)}</button>` +
+      thread.map(e => `<div class="rv-nans ${e.who === "owner" ? "owner" : "agent"}"><b>${e.who === "owner" ? "You" : e.who === "agent" ? "This agent" : "Answer"}${e.state ? " (" + esc(e.state) + ")" : ""}:</b> ${jumpLinks(e.text)}</div>`).join("") +
+      (info && info.length ? `<div class="rv-meta">It also has open requests from ${info.map(x => agentLink(x, true)).join(", ")}: check they don't clash.</div>` : "") +
+      (n.to && n.state === "draft" ? `<div class="rv-row"><button data-rop="send" class="primary" title="Send it to ${attr(n.to)}: one message starts its run (queued if it is busy)">Send ▸</button>` +
         `<button data-rop="edit">Edit</button><button data-rop="reject" title="Don't send it; the agent is told, with your reason">Reject</button></div>` : "") +
       (n.to && g.length && k < g.length && g.some(x => x.arrived && !x.delivered) ? `<div class="rv-row"><span class="rv-meta">${k} of ${g.length} in</span>` +
         `<button data-rop="deliver" title="Give the agent the answers in so far; the rest come one by one">Deliver now</button></div>` : "") +
@@ -1600,7 +1625,7 @@
     if (!list.length || editing) return;
     clearTimeout(popTimer);
     pop.dataset.nid = "", pop.dataset.pair = o;
-    pop.innerHTML = `<div class="rv-meta"><b>${list[0].to ? "This agent ↔ " : ""}${agentLink(o)}${list[0].to ? "" : " ↔ this agent"}</b> · ${list.length} request${list.length === 1 ? "" : "s"}</div>` +
+    pop.innerHTML = `<div class="rv-meta"><b>This agent ↔ ${agentLink(o, true)}</b> · ${list.length} request${list.length === 1 ? "" : "s"}</div>` +
       list.slice(-5).map(entryHtml).join("");
     const r = el.getBoundingClientRect();
     pop.style.left = Math.max(scrollX + 4, Math.min(r.left + scrollX, scrollX + innerWidth - 330)) + "px";
@@ -1640,8 +1665,154 @@
     const b = e.target.closest("[data-rop]"), row = b && b.closest("[data-rid]");
     if (row) reqOp(b.dataset.rop, row.dataset.rid);
   });
+  // --- manager view (improvement/agent-notes M1-M4) ---------------------------------------------------------
+  // On a ★ Manager's page: every agent linked to it by requests, hop by hop until no new one (agents.py team()),
+  // drawn as columns by hops; a node is an agent with its status, an edge the pair's requests. A click opens what
+  // it holds; each button calls the endpoint that agent's own page uses, with agent set to it: your click, the
+  // same checks there. The manager agent itself gets no such power.
+  let teamView = null, teamAt = 0;
+  document.body.insertAdjacentHTML("beforeend", '<div id="rv-teampop"></div>');
+  const TCOL = {working: "#b26b00", queued: "#7b1fa2", unread: "#0b63ce", read: "#2e7d32", closed: "#666", none: "#999", asking: "#c62828"};
+  const REQ_COL = {draft: "#c62828", sent: "#0b63ce", done: "#2e7d32", open: "#a86b00", rejected: "#999"};
+  const shortName = p => p ? p.split("/").pop() : "top agent";
+  const nameLink = p => p ? agentLink(p, true) : "top agent";
+  function teamTick(on) {
+    if (!on) {
+      teamView = null;
+      return drawTeam();
+    }
+    if (Date.now() - teamAt < 15000) return;
+    teamAt = Date.now();
+    api("team", {op: "view"}).then(r => { teamView = r.team || null; drawTeam(); }).catch(() => {});
+  }
+  function nodeSays(n) {
+    if (n.asks.length || n.denials.length) return ["needs you", TCOL.asking];
+    if (n.drafts.length) return [n.drafts.length + " draft" + (n.drafts.length > 1 ? "s" : "") + " to send", REQ_COL.draft];
+    return [(LABEL[n.status] || n.status) + (n.removed ? " · removed" : ""), TCOL[n.status] || "#999"];
+  }
+  function drawTeam() {
+    let sec = $("rv-team");
+    if (!teamView) {
+      drawTeam.shown = null;
+      return sec && sec.remove();
+    }
+    if (!sec) {
+      sec = document.createElement("div"), sec.id = "rv-team";
+      const card = document.getElementById("dirai-card");
+      if (card) card.after(sec); else (document.querySelector("main") || document.body).prepend(sec);
+    }
+    const key = JSON.stringify(teamView);
+    if (key === drawTeam.shown) return;
+    drawTeam.shown = key;
+    const W = 190, H = 46, CW = 260, RH = 62, cols = {}, pos = {};
+    teamView.nodes.forEach(n => (cols[n.hops] = cols[n.hops] || []).push(n));
+    const hopsList = Object.keys(cols).map(Number), rows = Math.max(...Object.values(cols).map(c => c.length));
+    Object.values(cols).forEach(c => c.forEach((n, i) => pos[n.path] = {x: 10 + n.hops * CW, y: 24 + i * RH}));
+    const w = 20 + Math.max(...hopsList) * CW + W + 60, h = 30 + rows * RH;
+    let svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" font-family="system-ui,sans-serif">` +
+      hopsList.map(k => `<text x="${10 + k * CW}" y="14" font-size="11" fill="#777" font-style="italic">${k ? k + " hop" + (k > 1 ? "s" : "") : "this agent"}</text>`).join("");
+    teamView.edges.forEach((e, i) => {
+      const a = pos[e.a], b = pos[e.b];
+      if (!a || !b) return;
+      const last = e.entries[e.entries.length - 1] || {}, col = REQ_COL[last.state] || "#555";
+      const [p, q] = a.x <= b.x ? [a, b] : [b, a], y1 = p.y + H / 2, y2 = q.y + H / 2, same = p.x === q.x;
+      const d = same ? `M${p.x + W},${y1} C${p.x + W + 50},${y1} ${q.x + W + 50},${y2} ${q.x + W},${y2}` : `M${p.x + W},${y1} L${q.x},${y2}`;
+      const mx = same ? p.x + W + 38 : (p.x + W + q.x) / 2, my = (y1 + y2) / 2;
+      const label = last.n ? `#${last.n} ${REQ_SHORT[last.state] || last.state}` : "";
+      svg += `<g class="rv-te" data-tedge="${i}"><title>${esc(shortName(e.a))} ↔ ${esc(shortName(e.b))}: ${e.entries.length} request${e.entries.length === 1 ? "" : "s"}</title>` +
+        `<path d="${d}" fill="none" stroke="transparent" stroke-width="12"/>` +
+        `<path d="${d}" fill="none" stroke="${col}" stroke-width="1.8"${last.state === "draft" ? ' stroke-dasharray="5 4"' : ""}/>` +
+        (label ? `<rect x="${mx - label.length * 3.1 - 5}" y="${my - 9}" width="${label.length * 6.2 + 10}" height="16" rx="8" fill="#fff" stroke="${col}"/>` +
+          `<text x="${mx}" y="${my + 3}" font-size="10.5" fill="${col}" text-anchor="middle">${esc(label)}</text>` : "") + `</g>`;
+    });
+    teamView.nodes.forEach(n => {
+      const {x, y} = pos[n.path], [says, col] = nodeSays(n), name = shortName(n.path);
+      svg += `<g class="rv-tn" data-tnode="${attr(n.path)}" opacity="${n.removed ? 0.45 : 1}"><title>${esc(n.path || "the tree's top agent")}</title>` +
+        `<rect class="box" x="${x}" y="${y}" width="${W}" height="${H}" rx="6" fill="#fff" stroke="${col}" stroke-width="${n.hops ? 1.4 : 2.4}"/>` +
+        `<text x="${x + 8}" y="${y + 18}" font-size="12" font-weight="600" fill="#222">${n.hops ? "" : "★ "}${esc(name.length > 26 ? name.slice(0, 25) + "…" : name)}</text>` +
+        `<rect x="${x + 8}" y="${y + 25}" width="${says.length * 6.2 + 12}" height="16" rx="8" fill="${col}"/>` +
+        `<text x="${x + 14}" y="${y + 37}" font-size="10.5" fill="#fff">${esc(says)}</text></g>`;
+    });
+    sec.innerHTML = `<b>Team</b> <span class="rv-meta">${teamView.nodes.length > 1 ? `${teamView.nodes.length - 1} agent${teamView.nodes.length > 2 ? "s" : ""} linked to this one by requests, ` +
+      "followed until no new one. Click an agent or a request to approve, unblock or send." : "No agent is linked to this one by requests yet."}</span>` + svg + "</svg>";
+  }
+  function teamPop(html, ev) {
+    const pop = $("rv-teampop");
+    pop.innerHTML = html;
+    pop.style.left = Math.max(scrollX + 4, Math.min(ev.pageX, scrollX + innerWidth - 380)) + "px";
+    pop.style.top = ev.pageY + 10 + "px";
+    pop.style.display = "block";
+  }
+  function nodeHtml(n) {
+    const me = n.hops === 0, sec = (rest, id) => `<div class="rv-tsec" data-tagent="${attr(n.path)}"${id ? ` data-tid="${attr(id)}"` : ""}>${rest}</div>`;
+    let h = `<div><b>${me ? "★ This agent" : nameLink(n.path)}</b> · ${esc(nodeSays(n)[0])}${n.inbox ? " · " + n.inbox + " queued" : ""}</div>`;
+    n.asks.forEach(a => h += sec(`<div class="rv-meta">Asks to use:</div><pre>${esc(a.text)}</pre><div class="rv-row">` +
+      `<button data-top="answer" data-choice="allow" class="primary">Allow</button>` +
+      (a.rules.length ? `<button data-top="answer" data-choice="always" title="Allow it, and keep the rule for that agent">Always allow</button>` : "") +
+      `<button data-top="answer" data-choice="deny">Deny</button></div>`, a.id));
+    if (n.denials.length) h += sec(`<div class="rv-meta">Refused actions:</div>` + n.denials.map(d =>
+      `<pre>${d.blocked ? "always blocked, run it yourself: " : ""}${esc(d.text.slice(0, 300))}${d.count > 1 ? " ×" + d.count : ""}</pre>`).join("") +
+      `<div class="rv-row">${n.denials.some(d => !d.blocked) ? `<button data-top="grant" class="primary" title="Grant them for the retry this starts">Allow once</button>` +
+        `<button data-top="grant" data-always="1" title="Grant them, and keep them for that agent">Always allow</button>` : ""}<button data-top="dismiss">Dismiss</button></div>`);
+    n.drafts.forEach(d => h += sec(`<div class="rv-meta">Request #${d.n} to ${nameLink(d.to)}, a draft:</div>${esc(d.note)}` +
+      `<div class="rv-row"><button data-top="send" class="primary">Send ▸</button><button data-top="reject">Reject</button></div>`, d.id));
+    if (!me) h += sec(`<div class="rv-row">` + (n.removed ? `<button data-top="addback">Add back to the team</button>`
+      : n.team ? `<button data-top="remove" title="Out of this agent's colleagues; it stays out until you add it back">Remove from team</button>`
+      : `<span class="rv-meta">One of your own colleagues, or none: the team doesn't manage it</span>`) + `</div>`);
+    return h;
+  }
+  function edgeHtml(e) {
+    return `<div><b>${nameLink(e.a)} ↔ ${nameLink(e.b)}</b> · ${e.entries.length} request${e.entries.length === 1 ? "" : "s"}</div>` + e.entries.map(x =>
+      `<div class="rv-tsec" data-tagent="${attr(x.asker)}" data-tid="${attr(x.id)}"><div class="rv-meta">#${x.n} ${esc(shortName(x.asker))} → ` +
+      `${esc(shortName(x.to))} · ${esc(x.noanswer ? "no answer" : REQ_SAYS[x.state] || x.state)} · ${esc(x.created || "")}</div>${esc(x.note)}` +
+      (x.answer ? `<div class="rv-meta">Answer: ${esc(x.answer)}</div>` : "") + (x.reason ? `<div class="rv-meta">Your reason: ${esc(x.reason)}</div>` : "") +
+      (x.state === "draft" ? `<div class="rv-row"><button data-top="send" class="primary">Send ▸</button><button data-top="reject">Reject</button></div>` : "") +
+      `</div>`).join("");
+  }
+  document.addEventListener("click", e => {
+    const pop = $("rv-teampop"), t = e.target.closest && e.target.closest("#rv-team [data-tnode], #rv-team [data-tedge]");
+    if (t && teamView && !e.target.closest("a")) {
+      const n = t.dataset.tnode !== undefined ? teamView.nodes.find(x => x.path === t.dataset.tnode) : null;
+      return teamPop(n ? nodeHtml(n) : edgeHtml(teamView.edges[+t.dataset.tedge]), e);
+    }
+    if (pop.style.display === "block" && !pop.contains(e.target)) pop.style.display = "none";
+  });
+  $("rv-teampop").addEventListener("click", e => {
+    const b = e.target.closest("[data-top]"), sec = b && b.closest("[data-tagent]");
+    if (!sec) return;
+    const agent = sec.dataset.tagent, id = sec.dataset.tid, op = b.dataset.top;
+    const node = teamView && teamView.nodes.find(x => x.path === agent);
+    let call;
+    if (op === "answer") call = api("answer", {agent, id, choice: b.dataset.choice});
+    else if (op === "grant") call = api("grant", {agent, always: !!b.dataset.always,
+      rules: [...new Set(node.denials.filter(d => !d.blocked).flatMap(d => d.rules))]});
+    else if (op === "dismiss") call = api("dismiss", {agent});
+    else if (op === "send") call = api("request", {agent, op: "send", ids: [id]});
+    else if (op === "reject") {
+      const why = window.prompt("Reject this request: why? (the agent is told)", "");
+      if (why === null) return;
+      call = api("request", {agent, op: "reject", id, reason: why});
+    } else if (op === "remove") call = api("colleague", {remove: agent});      // from this (the manager's) colleagues
+    else if (op === "addback") call = api("team", {op: "addback", path: agent});
+    else return;
+    $("rv-teampop").style.display = "none";
+    call.then(r => { if (r && r.error) alert(r.error); teamAt = 0; refresh(); })
+      .catch(err => alert("The server didn't take it (" + err.message + "): nothing changed."));
+  });
+  document.addEventListener("click", e => {
+    if (!(e.target.closest && e.target.closest("#rv-mgr"))) return;
+    const on = !(state && state.manager);
+    if (!on && !confirm("Turn Manager off? The team leaves this agent's colleagues (your own colleagues stay).")) return;
+    api("team", {op: on ? "on" : "off"}).then(r => {
+      if (r.error) alert(r.error);
+      teamView = r.team || null, teamAt = Date.now();
+      drawTeam();
+      refresh();
+    }).catch(err => alert("The server didn't take it (" + err.message + "). If DirAI wasn't restarted since this came in, restart it."));
+  });
+
   // a reply of a run that drafted requests: "Request to B drafted ▸", which opens it in the Requests bar
-  const requestLinksHtml = list => `<div class="rv-npoint">${list.map(r => `Request to ${agentLink(r.to)} <a class="rv-rlink" href="#" data-rpair="${attr(r.to)}" data-rid="${attr(r.id)}" ` +
+  const requestLinksHtml = list => `<div class="rv-npoint">${list.map(r => `Request to ${agentLink(r.to, true)} <a class="rv-rlink" href="#" data-rpair="${attr(r.to)}" data-rid="${attr(r.id)}" ` +
     `title="Read it, then send, edit or reject it">drafted ▸</a>`).join(" · ")}</div>`;
   // answers to this agent's requests (agents.py _deliver): one line per answering agent, which opens its note
   // in the Requests bar; the full text the agent got stays folded below (C3, improvement/agent-notes)
@@ -1650,7 +1821,7 @@
     for (const [, n, to] of text.matchAll(/^Request (\d+) to ([^\s:]+):/gm)) (by[to] = by[to] || []).push(n);
     const links = Object.keys(by).map(to => {
       const ns = by[to], x = noteList.find(y => y.to === to && String(y.n) === ns[ns.length - 1]);
-      return `Answers from ${agentLink(to)} to request${ns.length > 1 ? "s" : ""} ${ns.join(", ")} ` +
+      return `Answers from ${agentLink(to, true)} to request${ns.length > 1 ? "s" : ""} ${ns.join(", ")} ` +
         `<a class="rv-rlink" href="#" data-rpair="${attr(to)}" data-rid="${attr(x ? x.id : "")}" title="Open the note in the Requests bar">▸</a>`;
     });
     return (links.length ? `<div class="rv-npoint">${links.join(" · ")}</div>` : "") +

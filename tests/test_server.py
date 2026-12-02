@@ -399,7 +399,7 @@ class Server(unittest.TestCase):
         self.assertIn("isn't inside", self.post("colleague", {"agent": "c1", "add": "/etc"})["error"])
         self.assertEqual(self.post("colleague", {"agent": "c1", "add": "http://localhost:9/c2/index.html"}), {"ok": True})
         self.assertEqual(self.api("state", agent="c1")["colleagues"],
-                         [{"path": "c2", "url": "/c2/index.html", "gone": False, "mode": "read", "next": "own"}])
+                         [{"path": "c2", "url": "/c2/index.html", "gone": False, "mode": "card", "next": "read"}])
         row = '<dt class="dirai-colls">Colleagues</dt> <dd class="dirai-colls"><a href="/c2/index.html" title="c2">c2</a> (2026-10-16 ✓)</dd>'
         self.assertIn(row, self.get("/c1/"))                       # every visitor sees it
         self.assertNotIn("dirai-colls", self.get("/c2/"))

@@ -356,7 +356,7 @@ class AgentsTest(unittest.TestCase):
         self.assertEqual(self.data()["p"]["grants"], ["Bash(make)", "Read(//data/**)"])
 
     def test_colleague_modes(self):
-        # F5: read -> own -> all -> read; own keeps the agents inside read-only
+        # F5: read -> own -> all -> card (Q3: card -> read starts the cycle); own keeps the agents inside read-only
         top = os.path.join(self.root, "d")
         util.write(os.path.join(top, "index.html"), "<html><body>d</body></html>")
         util.write(os.path.join(top, "lib", "x.py"), "")
@@ -372,7 +372,7 @@ class AgentsTest(unittest.TestCase):
         self.assertEqual(self.rv._begin(me)[1], ["Bash(make)"])                     # read: no edits
         self.assertIsNone(self.rv.set_colleague_mode(me, "d", "own"))
         self.assertIsNone(self.rv.set_colleague_mode(me, "leaf", "own"))
-        self.assertEqual([(c["mode"], c["next"]) for c in self.rv.state(me)["colleagues"]], [("own", "all"), ("own", "read")])
+        self.assertEqual([(c["mode"], c["next"]) for c in self.rv.state(me)["colleagues"]], [("own", "all"), ("own", "card")])
         session, grants, model, colls, modes, local = self.rv._begin(me)[:6]
         self.assertEqual((grants, modes, local), (["Bash(make)", "Edit(//x/y.py)"], {"d": "own", "leaf": "own"}, []))
         cmd = self.rv._command(os.path.join(self.root, me), "haiku", grants, None, colls, modes, local)
@@ -765,8 +765,8 @@ class AgentsTest(unittest.TestCase):
         self.assertIn("already", self.rv.add_colleague("p", "q"))
         self.assertEqual(self.rv.colleagues("p"), ["q"])
         self.assertEqual(self.rv.state("p")["colleagues"], [{"path": "q", "url": "/q/index.html", "gone": False,
-                                                              "mode": "read", "next": "own"}])
-        self.assertTrue(self.texts()[-1].startswith("Colleague added (read-only, from the next run): "))
+                                                              "mode": "card", "next": "read"}])    # Q3: card by default
+        self.assertTrue(self.texts()[-1].startswith("Colleague added (read-only, none of its permissions, from the next run): "))
         self.assertTrue(self.rv.remove_colleague("p", "q"))
         self.assertFalse(self.rv.remove_colleague("p", "q"))
         self.assertEqual(self.rv.colleagues("p"), [])

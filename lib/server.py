@@ -395,6 +395,16 @@ class HtmlOnlyHandler(http.server.SimpleHTTPRequestHandler):
                 return self.send_json({"error": "bad request"})
             got = notes.load(os.path.join(ROOT, agent))
             return self.send_json({"error": why, "notes": got} if why else {"ok": True, "notes": got})
+        if action == "team":          # the ★ Manager switch and the manager view (improvement/agent-notes M1-M4)
+            op = body.get("op")
+            if op in ("on", "off"):
+                AGENTS.set_manager(agent, op == "on")
+            elif op == "addback" and not AGENTS.team_add_back(agent, str(body.get("path") or "")):
+                return self.send_json({"error": "That agent isn't one you removed from the team."})
+            elif op not in ("view", "addback"):
+                return self.send_json({"error": "bad request"})
+            view = AGENTS.team(agent)
+            return self.send_json({"ok": True, "manager": view is not None, "team": view})
         if action == "attach":        # a file dropped on the panel: saved in the agent's pasted/, named in the message
             try:
                 path = attachments.save(os.path.join(ROOT, agent), body.get("name"), body.get("data"))

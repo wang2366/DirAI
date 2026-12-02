@@ -1341,10 +1341,21 @@ class Agents:
             return why
         with self._edit(agent) as st:
             if rel in st.get("colleagues", []):
-                return "%s is already a colleague." % (rel or "The top agent")
-            st["colleagues"] = st.get("colleagues", []) + [rel]
-            note(st, "Colleague added (read-only, from the next run): " + colleagues.folder(self.root, rel))
+                if rel not in st.get("team", []):
+                    return "%s is already a colleague." % (rel or "The top agent")
+                st["team"] = [t for t in st["team"] if t != rel]     # a team member you add yourself is yours now
+            else:
+                self._add_coll(st, rel)
+            st["team_removed"] = [t for t in st.get("team_removed", []) if t != rel]
+            note(st, "Colleague added (%s, from the next run): %s" % (colleagues.MODE_SAYS[colleagues.DEFAULT_MODE],
+                                                                      colleagues.folder(self.root, rel)))
         return None
+
+    @staticmethod
+    def _add_coll(st, rel):
+        """Add rel to st's colleagues in the default mode (card: no grants); caller holds the lock."""
+        st["colleagues"] = st.get("colleagues", []) + [rel]
+        st.setdefault("coll_mode", {})[rel] = colleagues.DEFAULT_MODE
 
     def remove_colleague(self, agent, rel):
         with self._edit(agent) as st:
@@ -1354,6 +1365,9 @@ class Agents:
             (st.get("coll_mode") or {}).pop(rel, None)
             if st.get("coll_mode") == {}:
                 st.pop("coll_mode")
+            if rel in st.get("team", []):   # a team member you remove stays out until you add it back (Q4)
+                st["team"] = [t for t in st["team"] if t != rel]
+                st["team_removed"] = sorted(set(st.get("team_removed", [])) | {rel})
             note(st, "Colleague removed: " + colleagues.folder(self.root, rel))
         return True
 
@@ -1381,6 +1395,131 @@ class Agents:
                 st.pop("coll_mode")
             note(st, "Colleague %s (from the next run): %s" % (colleagues.MODE_SAYS[mode], colleagues.folder(self.root, rel)))
         return None
+
+    # --- manager view (improvement/agent-notes M1-M4) ---------------------------------------------------
+    # The owner's ★ Manager switch (st["manager"], only the server writes it) shows on the agent's page every
+    # agent linked to it by requests, followed hop by hop until no new one (its team): agents are nodes with
+    # their status, requests are edges. The team joins the manager's colleagues in the "card" mode (no
+    # grants), nearest first (st["team"], st["team_hops"]); one the owner removes stays out
+    # (st["team_removed"]) until added back. Every Allow / Grant / Send on the view is the owner's click
+    # through the same endpoints as on each agent's page; the manager agent gets no such power.
+    TEAM_MAX = 60       # agents a walk visits
+
+    def _team_walk(self, agent):
+        """Breadth-first from agent over request entries ("to" and "from" in each .notes.json), both ways,
+        until no new agent (at most TEAM_MAX): ({rel: hops}, {(a, b): {link: the asker's entry}})."""
+        hops, edges, todo = {agent: 0}, {}, [agent]
+        while todo:
+            a = todo.pop(0)
+            for x in sticky.load(self._adir(a)):
+                o = x.get("to") or x.get("from")
+                if not o or o == a or not os.path.isfile(os.path.join(self._adir(o), "index.html")):
+                    continue
+                pair = edges.setdefault(tuple(sorted((a, o))), {})
+                if x.get("to") and x.get("link"):       # the asker's entry carries the answer
+                    pair[x["link"]] = dict(x, asker=a)
+                if o not in hops and len(hops) < self.TEAM_MAX:
+                    hops[o] = hops[a] + 1
+                    todo.append(o)
+        return hops, {k: v for k, v in edges.items() if k[0] in hops and k[1] in hops}
+
+    def _sync_team(self, agent, hops):
+        """Bring newly linked agents into a manager's colleagues (card mode), nearest first."""
+        with self._edit(agent) as st:
+            if not st.get("manager"):
+                return
+            st["team_hops"] = {p: h for p, h in hops.items() if p != agent}
+            added = []
+            for p in sorted(st["team_hops"], key=lambda q: (hops[q], q)):
+                if p in st.get("colleagues", []) or p in st.get("team_removed", []):
+                    continue
+                self._add_coll(st, p)
+                st["team"] = st.get("team", []) + [p]
+                added.append(p)
+            if added:
+                note(st, "Team, from the next run (read-only, none of their permissions): " + ", ".join(added))
+
+    def set_manager(self, agent, on):
+        """The ★ Manager switch. Off: the team leaves the colleagues (the owner's own colleagues stay)."""
+        with self._edit(agent) as st:
+            if on:
+                st["manager"] = True
+                note(st, "Manager on: the agents linked to this one by requests show on its page, and join its "
+                         "colleagues (read-only, none of their permissions).")
+            else:
+                team = set(st.pop("team", []))
+                for k in ("manager", "team_removed", "team_hops"):
+                    st.pop(k, None)
+                st["colleagues"] = [c for c in st.get("colleagues", []) if c not in team]
+                for t in team:
+                    (st.get("coll_mode") or {}).pop(t, None)
+                if st.get("coll_mode") == {}:
+                    st.pop("coll_mode")
+                note(st, "Manager off" + (": the team left the colleagues (%s)." % ", ".join(sorted(team)) if team else "."))
+        if on:
+            self.team(agent)
+        return True
+
+    def team_add_back(self, agent, rel):
+        """Add back a team member the owner removed (Q4)."""
+        with self._edit(agent) as st:
+            if rel not in st.get("team_removed", []):
+                return False
+            st["team_removed"] = [t for t in st["team_removed"] if t != rel]
+        self.team(agent)
+        return True
+
+    def team(self, agent):
+        """The manager view of agent: {"nodes": [...], "edges": [...]} (nodes: path, hops, status, waiting
+        prompts, refused actions, drafts; edges: a, b and the pair's latest requests), after bringing new
+        team members into its colleagues. None if agent isn't a manager."""
+        with self.lock:
+            if not (self._load().get(agent) or {}).get("manager"):
+                return None
+        hops, edges = self._team_walk(agent)
+        self._sync_team(agent, hops)
+        with self.lock:
+            data = self._load()
+        me = data.get(agent) or {}
+        nodes = []
+        for p in sorted(hops, key=lambda q: (hops[q], q)):
+            st = data.get(p) or self._blank()
+            nodes.append({
+                "path": p, "hops": hops[p], "status": st.get("status", "unread"),
+                "asks": [{"id": e["id"], "text": (e.get("detail") or e.get("text") or "")[:600], "rules": e.get("rules", []),
+                          "once_only": e.get("once_only")}
+                         for e in st.get("thread", []) if e.get("role") == "ask" and not e.get("answer")] if st.get("asking") else [],
+                "denials": self._denial_info(p, st, data) if st.get("denials") else [],
+                "drafts": [{"id": x["id"], "n": x["n"], "to": x["to"], "note": x.get("note", "")[:300]}
+                           for x in sticky.load(self._adir(p)) if x.get("to") and x.get("state") == "draft"],
+                "inbox": len(st.get("inbox", [])),
+                "team": p in me.get("team", []), "removed": p in me.get("team_removed", [])})
+        out = []
+        for (a, b), by_link in sorted(edges.items()):
+            ents = sorted(by_link.values(), key=lambda x: (x.get("created", ""), x.get("n", 0)))
+            out.append({"a": a, "b": b, "entries": [
+                dict({k: x[k] for k in ("id", "n", "to", "asker", "state", "noanswer", "created", "group", "arrived",
+                                        "delivered", "reason") if k in x},
+                     note=x.get("note", "")[:600], answer=(x.get("answer") or "")[:600]) for x in ents[-5:]]})
+        return {"nodes": nodes, "edges": out}
+
+    def team_status_block(self, agent):
+        """A manager run's first lines: one per team member with its status (Q6); "" for other agents."""
+        view = self.team(agent)
+        if not view or len(view["nodes"]) < 2:
+            return ""
+        lines = []
+        for n in view["nodes"][1:]:
+            needs = ([("a permission prompt waiting")] if n["asks"] else []) + \
+                    (["%d refused action%s" % (len(n["denials"]), "" if len(n["denials"]) == 1 else "s")] if n["denials"] else []) + \
+                    (["%d request draft%s to send" % (len(n["drafts"]), "" if len(n["drafts"]) == 1 else "s")] if n["drafts"] else [])
+            lines.append("- %s (%d hop%s): %s%s%s" % (
+                os.path.join(self.root, n["path"]), n["hops"], "" if n["hops"] == 1 else "s", n["status"],
+                "; waiting for the owner: " + ", ".join(needs) if needs else "",
+                " (removed from your colleagues by the owner)" if n["removed"] else ""))
+        return ("You are a manager: these agents are linked to you by requests (followed until no new one). Their "
+                "status as this run starts (only the owner approves or sends for them; to ask one of them, draft a "
+                "request):\n%s\n\n" % "\n".join(lines))
 
     @staticmethod
     def _save_grants(st, rules):
@@ -1839,14 +1978,16 @@ class Agents:
         inbox, if the run ended with a reply."""
         replied = False
         try:
+            # a manager: its team joins its colleagues first (Q2), and the run starts with their status (Q6)
+            team_now = "" if is_compact(prompt) else self.team_status_block(agent)
             session, grants, model, colls, modes, local, engine, thread = self._begin(agent)
             run_start = time.time()
             agent_dir = os.path.join(self.root, agent)
-            sent = prompt       # what the run gets; prompt itself is kept for a retry
+            sent = team_now + prompt    # what the run gets; prompt itself is kept for a retry
             if engine == "codex":
-                sent = self._codex_prompt(agent_dir, prompt, session, thread, colls, modes)
+                sent = self._codex_prompt(agent_dir, sent, session, thread, colls, modes)
             elif session and not is_compact(prompt):    # back on Claude: the turns Codex ran meanwhile
-                sent = codex_engine.handoff_prompt(thread, prompt, "claude")
+                sent = codex_engine.handoff_prompt(thread, sent, "claude")
             before = context_tokens(session) if engine == "claude" else None
             path = transcript(session) if engine == "claude" else None
             offset = os.path.getsize(path) if path and os.path.exists(path) else 0
@@ -1950,8 +2091,11 @@ class Agents:
             # the machine's engine as the run starts (codex_engine: the owner's switch); each keeps its own session
             engine = codex_engine.engine()
             session = st.get("codex_session") if engine == "codex" else st.get("session_id")
+            # a manager's team comes after its own colleagues, nearest first, so the cards that fit (PROMPT_MAX) are theirs (Q5)
+            hops, team = st.get("team_hops") or {}, set(st.get("team", []))
+            colls = sorted(st.get("colleagues", []), key=lambda c: (c in team, hops.get(c, 0)))
             return (session, grants, st.get("model") or DEFAULT_MODEL,
-                    list(st.get("colleagues", [])), dict(st.get("coll_mode") or {}), local,
+                    colls, dict(st.get("coll_mode") or {}), local,
                     engine, list(st.get("thread", [])))
 
     def _attempt_codex(self, agent, prompt, grants, session, agent_dir, snap, colls=(), modes=None, local=None):
