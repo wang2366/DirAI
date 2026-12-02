@@ -1584,6 +1584,7 @@
   function reqSays(n) {
     const g = groupOf(n), k = g.filter(x => x.arrived).length;
     if (n.to && g.length && n.state !== "draft" && g.some(x => !x.delivered)) return `${k} of ${g.length} in`;
+    if (n.by_agent) return "withdrawn by this agent";      // its own draft, taken back (T1)
     return n.noanswer ? "no answer" : (n.from && n.state === "sent" ? "sent to this agent" : REQ_SAYS[n.state] || n.state);
   }
   function renderRequests() {
@@ -1612,7 +1613,7 @@
     const thread = n.thread && n.thread.length ? n.thread : n.answer ? [{who: n.to, text: n.answer, at: n.at}] : [];
     return `<div class="rv-rentry ${n.state}" data-rid="${attr(n.id)}"><div class="rv-meta"><b>${n.to ? "→ To" : "← From"}</b> · #${n.n} · ${esc(reqSays(n))} · ${esc(n.created || "")}</div>` +
       esc(n.note) + (n.about ? `<div class="rv-meta">about ${esc(n.about)}${n.text ? ": “" + esc(noteQuote(n, 80)) + "”" : ""}</div>` : "") +
-      (n.reason ? `<div class="rv-meta">Your reason: ${esc(n.reason)}</div>` : "") +
+      (n.reason ? `<div class="rv-meta">${n.by_agent ? "Its reason" : "Your reason"}: ${esc(n.reason)}</div>` : "") +
       thread.map(e => `<div class="rv-nans ${e.who === "owner" ? "owner" : "agent"}"><b>${e.who === "owner" ? "You" : e.who === "agent" ? "This agent" : "Answer"}${e.state ? " (" + esc(e.state) + ")" : ""}:</b> ${jumpLinks(e.text)}</div>`).join("") +
       (info && info.length ? `<div class="rv-meta">It also has open requests from ${info.map(x => agentLink(x, true)).join(", ")}: check they don't clash.</div>` : "") +
       (n.to && n.state === "draft" ? `<div class="rv-row"><button data-rop="send" class="primary" title="Send it to ${attr(n.to)}: one message starts its run (queued if it is busy)">Send ▸</button>` +
@@ -1772,8 +1773,8 @@
   function edgeHtml(e) {
     return `<div><b>${nameLink(e.a)} ↔ ${nameLink(e.b)}</b> · ${e.entries.length} request${e.entries.length === 1 ? "" : "s"}</div>` + e.entries.map(x =>
       `<div class="rv-tsec" data-tagent="${attr(x.asker)}" data-tid="${attr(x.id)}"><div class="rv-meta">#${x.n} ${esc(shortName(x.asker))} → ` +
-      `${esc(shortName(x.to))} · ${esc(x.noanswer ? "no answer" : REQ_SAYS[x.state] || x.state)} · ${esc(x.created || "")}</div>${esc(x.note)}` +
-      (x.answer ? `<div class="rv-meta">Answer: ${esc(x.answer)}</div>` : "") + (x.reason ? `<div class="rv-meta">Your reason: ${esc(x.reason)}</div>` : "") +
+      `${esc(shortName(x.to))} · ${esc(x.noanswer ? "no answer" : x.by_agent ? "withdrawn by " + shortName(x.asker) : REQ_SAYS[x.state] || x.state)} · ${esc(x.created || "")}</div>${esc(x.note)}` +
+      (x.answer ? `<div class="rv-meta">Answer: ${esc(x.answer)}</div>` : "") + (x.reason ? `<div class="rv-meta">${x.by_agent ? "Its reason" : "Your reason"}: ${esc(x.reason)}</div>` : "") +
       (x.state === "draft" ? `<div class="rv-row"><button data-top="send" data-h="${attr(x.h || "")}" class="primary">Send ▸</button><button data-top="reject">Reject</button></div>` : "") +
       (x.state === "sent" && !x.arrived ? `<div class="rv-row"><button data-top="withdraw" title="Take it back; both agents are told">Withdraw</button></div>` : "") +
       `</div>`).join("");

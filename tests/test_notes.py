@@ -296,7 +296,7 @@ class RequestsTest(unittest.TestCase):
         x, = self.drafts("a")
         self.assertEqual((x["to"], x["state"], x["note"], x["about"], x["text"]), ("b", "draft", "rebin yields to 10 GeV", "#fit", ""))
         self.assertEqual(notes.load(self.d("b")), [])                         # nothing reaches b yet
-        self.assertIn("still waiting", self.ask("a", "b", "and 5 GeV").stderr)    # one in flight per pair
+        self.assertIn("--replace", self.ask("a", "b", "and 5 GeV").stderr)      # one in flight per pair
         self.assertIn("isn't an agent", self.ask("a", "zz", "x").stderr)
         self.assertFalse(self.rv.comment("a", "", notes=[x["id"]]))           # R4: your Send notes skips it
         self.run_reply("a", "Drafted a request to b.")                        # the reply links to the draft
@@ -412,6 +412,37 @@ class RequestsTest(unittest.TestCase):
         self.assertIn("Request 1 from a was withdrawn", self.st("b")["page_note"])   # b was working on it
         self.assertIsNotNone(self.rv.withdraw_request("a", x["id"]))          # only once
         self.assertEqual(self.ask("a", "b", "y").returncode, 0)               # a may ask b again
+
+    def note(self, a, *args):
+        script = os.path.join(util.TOOL, "scripts", "dirai_note.py")
+        return subprocess.run([sys.executable, script] + list(args), env=dict(os.environ, DIRAI_AGENT_DIR=self.d(a)),
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True)
+
+    def test_agent_withdraws_its_own_draft(self):     # T1a, T1c
+        self.assertEqual(self.ask("a", "b", "long version").returncode, 0)
+        r = self.note("a", "withdraw", "1", "too long")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        x, = self.drafts("a")
+        self.assertEqual((x["state"], x["reason"], x["by_agent"]), ("withdrawn", "too long", True))
+        self.assertIn("isn't a draft", self.note("a", "withdraw", "1").stderr)
+        self.assertIn("no request 7", self.note("a", "withdraw", "7").stderr)
+        self.assertEqual(self.ask("a", "b", "short version").returncode, 0)   # free to ask again
+        y = self.drafts("a")[-1]
+        self.rv.send_request("a", [y["id"]])
+        self.assertIn("only the owner", self.note("a", "withdraw", str(y["n"])).stderr)   # sent: yours only
+        self.assertIn("only the owner", self.ask("a", "b", "x", "--replace").stderr)
+        self.assertEqual(self.drafts("a")[-1]["state"], "sent")
+
+    def test_ask_replace_redrafts(self):              # T1b
+        self.assertEqual(self.ask("a", "b,c", "long version").returncode, 0)
+        r = self.ask("a", "b", "short version", "--replace")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("request 1 to b: withdrawn, replaced", r.stdout)
+        old, c, new = self.drafts("a")
+        self.assertEqual((old["state"], old["by_agent"]), ("withdrawn", True))
+        self.assertEqual((c["to"], c["state"]), ("c", "draft"))                 # the other draft stays
+        self.assertEqual((new["to"], new["state"], new["note"]), ("b", "draft", "short version"))
+        self.assertEqual(self.rv.send_request("a", [new["id"]]), (1, []))
 
     def test_removing_a_queued_request_withdraws_it(self):
         self.assertEqual(self.ask("a", "b", "x").returncode, 0)

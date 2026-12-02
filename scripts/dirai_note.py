@@ -7,13 +7,19 @@
 say why, or ask your question. --at: where on the page the change is (an element id "#results", or
 "#file:<name>:<line>"), shown on the note as a link. Run it right after you handle each note.
 
-  python3 dirai_note.py ask <agent>[,<agent>...] "<request>" [--about "#id"] [--quote "<text>"]
+  python3 dirai_note.py ask <agent>[,<agent>...] "<request>" [--about "#id"] [--quote "<text>"] [--replace]
 
 Ask another agent of this tree to do something (proposal 77). <agent>: its folder, relative to the tree's
 top (as in your colleagues' list). It only drafts the request, on the note "you <-> agent" on your page;
 the owner reads it and sends it, edits it or rejects it. The answer comes back to you by itself, as a
 message. Read the agent's page first (dirai_card.py): ask only what it doesn't already answer. One
 request per agent waits at a time. --about: the place on your page it is about; --quote: text it is about.
+--replace: your draft to that agent still waiting for the owner's Send is withdrawn, and this one replaces it.
+
+  python3 dirai_note.py withdraw <n> ["<why>"]
+
+Take back your own request <n> while it is still a draft (not sent yet). A sent request can only be
+withdrawn by the owner.
 The agent's folder is $DIRAI_AGENT_DIR (set by DirAI for every run), else the current directory.
 """
 import os
@@ -34,6 +40,8 @@ def _opt(argv, name):
 
 
 def ask(agent_dir, argv):
+    replace = "--replace" in argv
+    argv = [a for a in argv if a != "--replace"]
     about, argv = _opt(argv, "--about")
     quote, argv = _opt(argv, "--quote")
     if about is None or quote is None or len(argv) < 2:
@@ -53,9 +61,13 @@ def ask(agent_dir, argv):
             return "dirai_note.py: %s isn't an agent of this tree (no %s/index.html)" % (t, t)
         if t not in tos:
             tos.append(t)
-    got, err = notes.ask(agent_dir, tos, " ".join(argv[1:]), about, quote)
+    before = {x["id"] for x in notes.load(agent_dir) if x.get("to") in tos and x.get("state") == "draft"}
+    got, err = notes.ask(agent_dir, tos, " ".join(argv[1:]), about, quote, replace=replace)
     if err:
         return "dirai_note.py: " + err
+    for x in notes.load(agent_dir):
+        if x["id"] in before:
+            print("request %d to %s: withdrawn, replaced by the new draft" % (x["n"], x["to"]))
     for x in got:
         print("request %d to %s: drafted; the owner sends it. Its answer comes back to you as a message."
               % (x["n"], x["to"]))
@@ -66,6 +78,15 @@ def main(argv):
     agent_dir = os.environ.get("DIRAI_AGENT_DIR") or os.getcwd()
     if argv[:1] == ["ask"]:
         return ask(agent_dir, argv[1:])
+    if argv[:1] == ["withdraw"]:
+        if len(argv) < 2 or not argv[1].isdigit():
+            return __doc__.strip()
+        x, err = notes.withdraw(agent_dir, int(argv[1]), " ".join(argv[2:]))
+        if err:
+            return "dirai_note.py: " + err
+        print("request %d to %s: withdrawn; the owner sees it greyed on the note. You may ask %s again."
+              % (x["n"], x["to"], x["to"]))
+        return 0
     at = ""
     if "--at" in argv:
         i = argv.index("--at")

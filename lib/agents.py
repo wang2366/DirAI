@@ -1564,7 +1564,7 @@ class Agents:
             ents = sorted(by_link.values(), key=lambda x: (x.get("created", ""), x.get("n", 0)))
             out.append({"a": a, "b": b, "entries": [
                 dict({k: x[k] for k in ("id", "n", "to", "asker", "state", "noanswer", "created", "group", "arrived",
-                                        "delivered", "reason") if k in x},
+                                        "delivered", "reason", "by_agent") if k in x},
                      note=x.get("note", "")[:600], answer=(x.get("answer") or "")[:600],
                      h=note_hash(x.get("note", ""))) for x in ents[-5:]]})
         return {"nodes": nodes, "edges": out}

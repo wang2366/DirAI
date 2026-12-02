@@ -300,7 +300,8 @@ def strip_reply(reply, nums):
 # onto A's entry and gives it to A (agents._requests_answered). All of A's entries with B make the note
 # "A ↔ B" (the panel's Requests bar); each entry has its own state:
 #   A's entry ("to"): draft -> sent -> done | open (B asked back or didn't answer) | rejected (by the owner)
-#                     | withdrawn (the owner took it back before B answered: agents.withdraw_request)
+#                     | withdrawn (the owner took it back before B answered: agents.withdraw_request;
+#                       or A took back its own draft: withdraw(), ask(replace=True), with "by_agent")
 #   B's entry ("from"): open -> sent (in B's message) -> done | open, as any note
 PAIR_KEEP = 5       # finished entries kept per pair (older ones fold away, R7)
 
@@ -329,18 +330,31 @@ def _new(notes, fields):
                 before="", after="", heading="", created=time.strftime("%Y-%m-%d %H:%M"))
 
 
-def ask(agent_dir, tos, text, about="", quote=""):
+def _withdraw(x, why):
+    """A draft taken back by the agent that drafted it (T1, improvement/agent-notes)."""
+    x["state"], x["reason"], x["by_agent"] = "withdrawn", why or "withdrawn by the agent", True
+
+
+def ask(agent_dir, tos, text, about="", quote="", replace=False):
     """The agent's drafts to the agents tos (dirai_note.py ask): one entry each, state "draft"; nothing is
-    sent. A pair has one request in flight at a time (draft or sent). Returns (entries, error or None)."""
+    sent. A pair has one request in flight at a time (draft or sent). replace: a draft still waiting to the
+    same agent is withdrawn first (a sent one isn't). Returns (entries, error or None)."""
     text = (text or "").strip()[:NOTE_MAX]
     if not text:
         return [], "say what you ask for"
     with _locked(agent_dir):
         notes = load(agent_dir)
-        busy = [t for t in tos if any(x.get("to") == t and x.get("state") in ("draft", "sent") for x in notes)]
-        if busy:
-            return [], ("a request to %s is still waiting (drafted or sent, not answered yet): wait for its "
-                        "answer, or ask the owner to send, reject or withdraw it" % ", ".join(busy))
+        sent = [t for t in tos if any(x.get("to") == t and x.get("state") == "sent" for x in notes)]
+        drafted = [t for t in tos if t not in sent and any(x.get("to") == t and x.get("state") == "draft" for x in notes)]
+        if sent:
+            return [], ("your request to %s is sent and not answered yet: wait for its answer (only the owner "
+                        "can withdraw a sent request)" % ", ".join(sent))
+        if drafted and not replace:
+            return [], ("your draft to %s still waits for the owner's Send: add --replace to redraft it with "
+                        "this text, or withdraw it first (dirai_note.py withdraw <n>)" % ", ".join(drafted))
+        for x in notes:
+            if x.get("to") in drafted and x.get("state") == "draft":
+                _withdraw(x, "replaced by a new draft")
         if len(notes) + len(tos) > MAX_NOTES:
             return [], "too many notes on this page (at most %d)" % MAX_NOTES
         out = []
@@ -352,6 +366,24 @@ def ask(agent_dir, tos, text, about="", quote=""):
             out.append(x)
         _save(agent_dir, notes)
         return out, None
+
+
+def withdraw(agent_dir, n, why=""):
+    """The agent takes back its own request n while it is a draft (dirai_note.py withdraw). A sent one has a
+    copy on the other agent: only the owner withdraws that. Returns (entry, None) or (None, error)."""
+    with _locked(agent_dir):
+        notes = load(agent_dir)
+        hit = next((x for x in notes if x.get("n") == n and x.get("to")), None)
+        if hit is None:
+            mine = ", ".join(str(x["n"]) for x in notes if x.get("to") and x.get("state") == "draft")
+            return None, "there is no request %d of yours (drafts: %s)" % (n, mine or "none")
+        if hit.get("state") == "sent":
+            return None, "request %d is sent; only the owner can withdraw it" % n
+        if hit.get("state") != "draft":
+            return None, "request %d isn't a draft (it is %s)" % (n, hit.get("state"))
+        _withdraw(hit, (why or "").strip()[:500])
+        _save(agent_dir, notes)
+        return hit, None
 
 
 def receive(agent_dir, frm, src):
