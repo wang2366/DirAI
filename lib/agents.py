@@ -399,6 +399,12 @@ LOGIN_RECHECK_S = 30
 LIMIT_REASON = "Claude usage limit hit"
 LIMIT_FIRST_RECHECK_S = 65
 LIMIT_RECHECK_S = 300
+# Held by the owner's pause level (hold_reason USAGE_REASON, from claude_usage.pause_until()): the window
+# may reset before the reset time it showed (reset by Anthropic, another account). While held, every
+# USAGE_RECHECK_S and at each new message, a fresh reading (no error, not stale) replaces the hold with
+# what it gives now: none if usage is below the level, else its own reset time.
+USAGE_REASON = "Claude usage at"
+USAGE_RECHECK_S = 300
 LOGIN_HELP = ("Claude login expired on {host}. To log in again, press Log in in the red box below, or in a "
               "terminal on {host}: run `claude`, then type /login (or run `claude auth login`).\n"
               "Your message is kept and is sent again when the login works.\n(Claude Code said: {text})")
@@ -1548,6 +1554,8 @@ class Agents:
                 self._recheck_login()       # runs claude auth status, so outside the lock
             if self.queue and self.hold_until > time.time() and self.hold_reason.startswith(LIMIT_REASON):
                 self._recheck_limit()       # may read the usage endpoint, so outside the lock
+            if self.queue and self.hold_until > time.time() and self.hold_reason.startswith(USAGE_REASON):
+                self._recheck_usage_hold()  # reads the usage endpoint (cached 60 s), so outside the lock
             if self.queue and self.hold_until <= time.time():
                 until, reason = claude_usage.pause_until()     # network, so outside the lock (cached 60 s)
             else:
@@ -1590,6 +1598,8 @@ class Agents:
                     self.timer.cancel()
                 if engine == "claude" and hold_reason.startswith(LIMIT_REASON):
                     wait = min(wait, self._limit_recheck_in())
+                elif engine == "claude" and hold_reason.startswith(USAGE_REASON):
+                    wait = min(wait, USAGE_RECHECK_S)
                 self.timer = threading.Timer(wait, self._start_queued)
                 self.timer.daemon = True
                 self.timer.start()
@@ -1605,6 +1615,18 @@ class Agents:
                     and limit_lifted(u, self.limit_hit_at)):
                 self.hold_until, self.hold_reason = 0, ""
                 self.limit_released_at = time.time()
+
+    def _recheck_usage_hold(self):
+        """Held by the pause level (USAGE_REASON): replace the hold with what a fresh reading gives now
+        (none once usage is below the level, e.g. after an early reset). An error or stale reading
+        changes nothing."""
+        u = claude_usage.usage()
+        if u.get("error"):
+            return
+        until, reason = claude_usage.pause_until(u)
+        with self.lock:
+            if self.hold_reason.startswith(USAGE_REASON) and time.time() < self.hold_until and until < self.hold_until:
+                self.hold_until, self.hold_reason = (until, reason) if until else (0, "")
 
     def _limit_recheck_in(self):
         """Seconds until the next usage reading while held for a limit hit; caller holds the lock."""
@@ -1636,7 +1658,7 @@ class Agents:
         """The owner moved a usage pause level: drop a wait that came from the old level (not one
         from Claude actually refusing) and let the queue start again if usage allows."""
         with self.lock:
-            if self.hold_until > time.time() and self.hold_reason.startswith("Claude usage at"):
+            if self.hold_until > time.time() and self.hold_reason.startswith(USAGE_REASON):
                 self.hold_until, self.hold_reason = 0, ""
             if self.codex_hold_until > time.time() and self.codex_hold_reason.startswith("Codex usage at"):
                 self.codex_hold_until, self.codex_hold_reason = 0, ""

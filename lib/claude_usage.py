@@ -220,10 +220,14 @@ def usage():
         return dict(new, stop=levels(new))
 
 
-def pause_until():
-    """(until, reason) if new runs should wait for a limit to reset, else (0, "")."""
-    u = usage()
+def pause_until(u=None):
+    """(until, reason) if new runs should wait for a limit to reset, else (0, ""). u: a usage()
+    reading (default: ask now). A reading with an error, including the last good numbers kept as
+    "stale" after a failed request, holds nothing: they may predate a reset."""
+    u = usage() if u is None else u
     until, reason = 0, ""
+    if u.get("error"):
+        return until, reason
     auto = u["stop"].get("weekly_auto") or {}
     for name, label in (("session", "5-hour session"), ("weekly", "weekly")):
         w, stop = u.get(name), u["stop"][name]
