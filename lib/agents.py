@@ -23,6 +23,7 @@ import hashlib
 import html
 import json
 import os
+import re
 import secrets
 import shutil
 import signal
@@ -487,6 +488,7 @@ class Agents:
         self.timer = None
         self.cards = {}         # index.html path -> (mtime, its summary card's problems)
         self.summaries = {}     # index.html path -> (mtime, its summary card's fields, for the Tree tab's hover)
+        self.listed = (None, [])  # (www/index.html mtime, the agents it lists), for all_status's never-run agents
         self.git_warned = set()  # agents told GIT_MISSING since this server started
         if not shutil.which("git"):
             print("WARNING " + GIT_MISSING, flush=True)
@@ -533,7 +535,9 @@ class Agents:
 
     @staticmethod
     def _blank():
-        return {"status": "read", "thread": [], "session_id": None, "denials": [], "grants": []}
+        # a new agent is unread until the owner opens its chat or marks it read (proposal 80, D3); an
+        # entry still blank is dropped (_changes), so a missing entry means unread too
+        return {"status": "unread", "thread": [], "session_id": None, "denials": [], "grants": []}
 
     def _agent(self, data, agent):
         return data.setdefault(agent, self._blank())
@@ -565,14 +569,36 @@ class Agents:
     def all_status(self):
         with self.lock:
             data = self._load()
+        known = set(data)
+        for p in self.listed_agents():      # agents that never ran: unread (proposal 80, D3)
+            data.setdefault(p, self._blank())
         return {p: {"status": s["status"], "updated": (s["thread"][-1]["time"] if s["thread"] else ""),
                     "context": context_tokens(s.get("session_id")),
                     "schedule": soonest(s) and time.strftime("%a %H:%M", time.localtime(soonest(s))),
                     "schedules": len(s.get("schedules", [])), "asking": bool(s.get("asking")),
                     "denied": len(s.get("denials", [])), "inbox": len(s.get("inbox", [])),
                     "requests": s.get("drafts", 0),
-                    "card": len(self.card_problems(p))}
+                    "card": len(self.card_problems(p)) if p in known else 0}
                 for p, s in data.items()}
+
+    LIST_ROW_RE = re.compile(r'<tr><td data-v="[^"]*"><a href="\.\./([^"]*?)/?index\.html">')
+
+    def listed_agents(self):
+        """The agents of this tree's agent list (www/index.html, rows as agent_list.py writes them),
+        read again only when that file changes, so the list's 5 s poll never walks the tree."""
+        path = os.path.join(self.root, "www", "index.html")
+        try:
+            mtime = os.path.getmtime(path)
+        except OSError:
+            return []
+        if self.listed[0] != mtime:
+            try:
+                with open(path, encoding="utf-8", errors="replace") as f:
+                    text = f.read()
+            except OSError:
+                return []
+            self.listed = (mtime, [html.unescape(m) for m in self.LIST_ROW_RE.findall(text)])
+        return self.listed[1]
 
     def card_problems(self, agent):
         """dirai_card.problems() of the agent's summary card, cached until index.html changes."""
@@ -613,7 +639,7 @@ class Agents:
         available = available_models()     # may ask Ollama, so outside the lock
         login = self.login_state()          # takes the lock itself
         with self.lock:
-            st = self._load().get(agent) or {"status": "none", "thread": [], "denials": [], "grants": []}
+            st = self._load().get(agent) or self._blank()    # never ran: unread (proposal 80, D3)
             st = dict(st)
             st["login"] = login             # the panel's Log in / Retry box while Claude runs are held for it
             st["context"] = context_tokens(st.get("session_id"))

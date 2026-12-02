@@ -142,6 +142,20 @@ class AgentsTest(unittest.TestCase):
         self.assertEqual(self.data()["p"]["status"], "unread")
         self.assertEqual(self.rv.running, 0)
 
+    def test_never_run_agent_is_unread(self):
+        # proposal 80, D3: an agent of the list that never ran is unread (all_status, its panel), and stays read once marked
+        util.write(os.path.join(self.root, "www", "index.html"),
+                   '<tr><td data-v="p/"><a href="../p/index.html">p/</a></td></tr>\n'
+                   '<tr><td data-v="a &amp; b/"><a href="../a &amp; b/index.html">a &amp; b/</a></td></tr>\n'
+                   '<tr><td data-v="(top)"><a href="../index.html">(top)</a></td></tr>')
+        all_ = self.rv.all_status()
+        self.assertEqual({k: v["status"] for k, v in all_.items()}, {"p": "unread", "a & b": "unread", "": "unread"})
+        self.assertEqual(all_["p"]["card"], 0)       # the card check stays for agents that ran
+        self.assertEqual(self.rv.state("p")["status"], "unread")
+        self.assertTrue(self.rv.set_status("p", "read"))
+        self.assertEqual(self.rv.all_status()["p"]["status"], "read")
+        self.assertEqual(self.rv.state("p")["status"], "read")
+
     def test_inbox_while_busy_goes_as_one_message(self):
         self.assertTrue(self.rv.comment("p", "first"))
         self.assertFalse(self.rv.comment("p", "not queued"))                  # schedules etc.: still refused

@@ -1741,4 +1741,62 @@
     h.prepend(s);
     api("favorites").then(f => draw(Array.isArray(f) && f.includes(AGENT))).catch(() => {});
   })();
+
+  // Proposal 80: a link to another agent of this tree is drawn as a button in that agent's status colour
+  // (the agent list's: unread blue, read green, working amber, queued purple, needs you red, TaskDone grey).
+  // It stays the same <a href> (click, middle-click and copy link work); only classes and a title are set,
+  // so the page's text (notes, change highlights, selections) is untouched. Statuses: /_review/all, every
+  // 30 s while the tab is visible. Links to anything else (anchors, files, outside, other trees) are left alone.
+  (function () {
+    const STATUS = ["unread", "read", "working", "queued", "closed", "asking", "none"];
+    const NAME = {closed: "TaskDone", asking: "needs you"};
+    const style = document.createElement("style");
+    style.textContent = "a.rv-linkbtn{color:#fff!important;padding:0 7px;border-radius:9px;text-decoration:none!important;" +
+      "font-weight:600;white-space:nowrap}a.rv-linkbtn:hover{outline:2px solid #0004}a.rv-linkbtn.rv-closed{opacity:.75}";
+    document.head.appendChild(style);
+    // the tree's root URL path: this page's path without its agent folder
+    const here = decodeURI(location.pathname).replace(/index\.html$/, "").replace(/\/?$/, "/");
+    const root = AGENT ? here.slice(0, here.length - AGENT.length - 1) : here;
+    function agentOfLink(a) {
+      const href = a.getAttribute("href");
+      if (!href || href.startsWith("#") || a.closest("[id^=rv-],[id^=na-]")) return null;
+      let u;
+      try { u = new URL(href, location.href); } catch (e) { return null; }
+      if (u.origin !== location.origin) return null;
+      let p;
+      try { p = decodeURI(u.pathname); } catch (e) { return null; }
+      if (!p.startsWith(root) || !/(\/|\/index\.html)$/.test(p) && /\.[^/]*$/.test(p)) return null;
+      return p.slice(root.length).replace(/(^|\/)index\.html$/, "").replace(/\/$/, "");
+    }
+    let all = null;
+    function paint() {
+      if (!all) return;
+      document.querySelectorAll("a[href]").forEach(a => {
+        const ag = agentOfLink(a), s = ag !== null && ag !== AGENT && all[ag];
+        a.classList.remove("rv-linkbtn", ...STATUS.map(k => "rv-" + k));
+        if (a.dataset.rvTitle !== undefined) {   // our title goes; a title the page gave the link comes back
+          if (a.dataset.rvTitle) a.title = a.dataset.rvTitle; else a.removeAttribute("title");
+          delete a.dataset.rvTitle;
+        }
+        if (!s) return;
+        const st = s.asking || s.denied ? "asking" : s.status;
+        a.classList.add("rv-linkbtn", "rv-" + st);
+        a.dataset.rvTitle = a.getAttribute("title") || "";
+        a.title = [(ag || "(top)") + ": " + (NAME[st] || st), s.updated && "last reply " + s.updated,
+          s.inbox && s.inbox + " queued", s.denied && s.denied + " refused action" + (s.denied === 1 ? "" : "s"),
+          a.dataset.rvTitle].filter(Boolean).join(" · ");
+      });
+    }
+    function poll() {
+      if (document.hidden) return;
+      fetch("/_review/all").then(r => r.ok ? r.json() : null).then(d => { if (d) { all = d; paint(); } }).catch(() => {});
+    }
+    poll();
+    setInterval(poll, 30000);
+    document.addEventListener("visibilitychange", poll);
+    // the page swaps its content in place after a run (updatePage): draw the new links too
+    let again = null;
+    new MutationObserver(() => { clearTimeout(again); again = setTimeout(paint, 300); })
+      .observe(document.body, {childList: true});
+  })();
 })();
