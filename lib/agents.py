@@ -1210,6 +1210,37 @@ class Agents:
         self._drop_request(agent, x["to"], x["link"], "the owner withdrew it")
         return None
 
+    def _lost_copy(self, x, data=None):
+        """S2 (improvement/agent-notes): the asked agent's copy of the sent request x (asker's entry, with
+        "asker") when its run was lost: x is sent and not answered, and the asked agent is idle (not working
+        or queued, no job wait) with the copy in no waiting message. None otherwise."""
+        if x.get("state") != "sent" or x.get("arrived") or not x.get("link"):
+            return None
+        to = x["to"]
+        if data is None:
+            with self.lock:
+                data = self._load()
+        st = data.get(to) or {}
+        if st.get("status") in ("working", "queued") or st.get("job_wait"):
+            return None
+        copy = next((n for n in sticky.load(self._adir(to))
+                     if n.get("from") == x["asker"] and n.get("link") == x["link"]), None)
+        if not copy or copy.get("state") not in ("sent", "open") or \
+                any(copy["id"] in (m.get("notes") or []) for m in st.get("inbox") or []):
+            return None
+        return copy
+
+    def resend_request(self, agent, nid):
+        """The owner's Send again on agent's sent request nid whose run on the asked agent was lost (S2):
+        the asked agent gets its copy again, unchanged, as a message. None, or why not."""
+        x = next((n for n in sticky.load(self._adir(agent)) if n["id"] == nid and n.get("to")), None)
+        copy = x and self._lost_copy(dict(x, asker=agent))
+        if not copy:
+            return "That request isn't waiting on an idle agent (answered, withdrawn, or its run is going)."
+        if not self.comment(x["to"], "", notes=[copy["id"]], queue=True, from_agent=agent):
+            return "%s has %d messages waiting already; send it later." % (x["to"], INBOX_MAX)
+        return None
+
     def _drop_request(self, asker, to, link, why):
         """Take the request link of asker back from to: its copy on to (and a queued message that carries
         it) goes, asker's entry becomes "withdrawn"; both are told why with their next message."""
@@ -1604,7 +1635,7 @@ class Agents:
                 dict({k: x[k] for k in ("id", "n", "to", "asker", "state", "noanswer", "created", "group", "arrived",
                                         "delivered", "reason", "by_agent") if k in x},
                      note=x.get("note", "")[:600], answer=(x.get("answer") or "")[:600],
-                     h=note_hash(x.get("note", ""))) for x in ents[-5:]]})
+                     h=note_hash(x.get("note", "")), lost=bool(self._lost_copy(x, data))) for x in ents[-5:]]})
         return {"nodes": nodes, "edges": out, "level": level, "more": len(far)}
 
     def team_status_block(self, agent):

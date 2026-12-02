@@ -390,6 +390,8 @@ class HtmlOnlyHandler(http.server.SimpleHTTPRequestHandler):
                 why = "; ".join(errors)
             elif op == "withdraw":
                 why = AGENTS.withdraw_request(agent, str(body.get("id") or ""))
+            elif op == "resend":      # Send again: its run on the asked agent was lost (improvement/agent-notes S2)
+                why = AGENTS.resend_request(agent, str(body.get("id") or ""))
             elif op == "reject":
                 why = None if AGENTS.reject_request(agent, str(body.get("id") or ""), str(body.get("reason") or "")) \
                     else "That request is gone or already sent."

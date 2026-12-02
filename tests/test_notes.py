@@ -532,6 +532,26 @@ class TeamTest(RequestsTest):
         self.assertEqual(self.rv.team("a")["level"], "all")
         self.assertEqual(len(self.rv.team("a")["nodes"]), 4)
 
+    def test_send_again_when_the_run_was_lost(self):
+        self.link("a", "b")
+        self.rv.set_manager("a", True)
+        entry = lambda: self.rv.team("a")["edges"][0]["entries"][-1]
+        self.assertFalse(entry()["lost"])                                                 # b has it queued: not lost
+        self.assertIsNotNone(self.rv.resend_request("a", entry()["id"]))
+        with self.rv._edit("b") as st:                                                    # the server restarted mid-run
+            for k in ("inbox", "pending", "queued_reason", "queued_until"):
+                st.pop(k, None)
+            st["status"] = "unread"
+        self.rv.queue = []
+        copy = [x for x in agents.sticky.load(self.rv._adir("b")) if x.get("from") == "a"][0]
+        agents.sticky.update(self.rv._adir("b"), lambda n: n["id"] == copy["id"], state="sent")
+        self.assertTrue(entry()["lost"])
+        self.assertIsNone(self.rv.resend_request("a", entry()["id"]))                     # Send again
+        self.assertEqual(self.st("b")["status"], "queued")                                # held here: b's run waits
+        self.assertIn("please b", json.dumps(self.st("b").get("pending")))                # with the request in it
+        self.assertFalse(entry()["lost"])                                                 # in flight again
+        self.assertIsNotNone(self.rv.resend_request("a", entry()["id"]))                  # not twice
+
     def test_remove_stays_removed_and_off_keeps_yours(self):
         self.rv.add_colleague("a", "d")
         self.link("a", "b")

@@ -1791,7 +1791,9 @@
       `${esc(shortName(x.to))} · ${esc(x.noanswer ? "no answer" : x.by_agent ? "withdrawn by " + shortName(x.asker) : REQ_SAYS[x.state] || x.state)} · ${esc(x.created || "")}</div>${esc(x.note)}` +
       (x.answer ? `<div class="rv-meta">Answer: ${esc(x.answer)}</div>` : "") + (x.reason ? `<div class="rv-meta">${x.by_agent ? "Its reason" : "Your reason"}: ${esc(x.reason)}</div>` : "") +
       (x.state === "draft" ? `<div class="rv-row"><button data-top="send" data-h="${attr(x.h || "")}" class="primary">Send ▸</button><button data-top="reject">Reject</button></div>` : "") +
-      (x.state === "sent" && !x.arrived ? `<div class="rv-row"><button data-top="withdraw" title="Take it back; both agents are told">Withdraw</button></div>` : "") +
+      (x.state === "sent" && !x.arrived ? `<div class="rv-row">` + (x.lost ? `<span class="rv-meta">${esc(shortName(x.to))} is idle and never answered: its run was lost?</span> ` +
+        `<button data-top="resend" class="primary" title="Give ${attr(shortName(x.to))} this request again, unchanged">Send again ▸</button>` : "") +
+        `<button data-top="withdraw" title="Take it back; both agents are told">Withdraw</button></div>` : "") +
       `</div>`).join("");
   }
   document.addEventListener("click", e => {
@@ -1817,6 +1819,7 @@
       if (!confirm("Withdraw this request? Its copy goes; both agents are told.")) return;
       call = api("request", {agent, op: "withdraw", id});
     }
+    else if (op === "resend") call = api("request", {agent, op: "resend", id});
     else if (op === "reject") {
       const why = window.prompt("Reject this request: why? (the agent is told)", "");
       if (why === null) return;
