@@ -498,13 +498,39 @@ class TeamTest(RequestsTest):
         self.link("a", "b")
         self.link("b", "c")             # c is 2 hops from a; d is linked to nobody
         self.assertIsNone(self.rv.team("a"))                                              # not a manager yet
-        self.rv.set_manager("a", True)
+        self.rv.set_manager("a", True, "all")
         view = self.rv.team("a")
         self.assertEqual([(n["path"], n["hops"]) for n in view["nodes"]], [("a", 0), ("b", 1), ("c", 2)])
         self.assertEqual([(e["a"], e["b"], [x["n"] for x in e["entries"]]) for e in view["edges"]], [("a", "b", [1]), ("b", "c", [2])])   # b's note 1 is a's request
         st = self.st("a")
         self.assertEqual((st["colleagues"], st["team"], st["coll_mode"]), (["b", "c"], ["b", "c"], {"b": "card", "c": "card"}))
         self.assertEqual(self.rv._begin("a")[3], ["b", "c"])                              # nearest first
+
+    def test_manager_levels_reach_and_shrink(self):
+        self.link("a", "b")
+        self.link("b", "c")
+        self.link("c", "d")             # a - b - c - d: 1, 2 and 3 hops from a
+        self.rv.set_manager("a", True)                                                    # 1st click: level 1
+        view = self.rv.team("a")
+        self.assertEqual(([n["path"] for n in view["nodes"]], view["level"], view["more"]), (["a", "b"], 1, 2))
+        self.assertEqual([(e["a"], e["b"]) for e in view["edges"]], [("a", "b")])
+        self.assertEqual(self.st("a")["team"], ["b"])
+        self.assertIn("up to 1 hop away", self.rv.team_status_block("a"))
+        self.rv.set_manager("a", True, 2)                                                 # 2nd click
+        self.assertEqual(([n["path"] for n in self.rv.team("a")["nodes"]], self.st("a")["team"]), (["a", "b", "c"], ["b", "c"]))
+        self.rv.set_manager("a", True, "all")                                             # 3rd click
+        view = self.rv.team("a")
+        self.assertEqual(([n["path"] for n in view["nodes"]], view["more"]), (["a", "b", "c", "d"], 0))
+        util.write(os.path.join(self.root, "x", "index.html"), "<html><body></body></html>")
+        self.assertIsNone(self.rv.add_colleague("a", "x"))
+        self.rv.set_manager("a", True, 1)                                                 # back down: c, d leave
+        self.rv.team("a")
+        st = self.st("a")
+        self.assertEqual((st["team"], st["colleagues"]), (["b"], ["b", "x"]))             # your own colleague stays
+        with self.rv._edit("a") as st:                                                    # set before levels: "all"
+            st["manager"] = True
+        self.assertEqual(self.rv.team("a")["level"], "all")
+        self.assertEqual(len(self.rv.team("a")["nodes"]), 4)
 
     def test_remove_stays_removed_and_off_keeps_yours(self):
         self.rv.add_colleague("a", "d")

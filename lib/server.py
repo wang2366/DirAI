@@ -401,8 +401,8 @@ class HtmlOnlyHandler(http.server.SimpleHTTPRequestHandler):
             return self.send_json({"error": why, "notes": got} if why else {"ok": True, "notes": got})
         if action == "team":          # the ★ Manager switch and the manager view (improvement/agent-notes M1-M4)
             op = body.get("op")
-            if op in ("on", "off"):
-                AGENTS.set_manager(agent, op == "on")
+            if op in ("on", "off"):   # on: at body["level"] (1, 2 or "all"; manager levels)
+                AGENTS.set_manager(agent, op == "on", body.get("level", 1))
             elif op == "addback" and not AGENTS.team_add_back(agent, str(body.get("path") or "")):
                 return self.send_json({"error": "That agent isn't one you removed from the team."})
             elif op not in ("view", "addback"):

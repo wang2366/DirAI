@@ -1487,12 +1487,38 @@ class Agents:
                     todo.append(o)
         return hops, {k: v for k, v in edges.items() if k[0] in hops and k[1] in hops}
 
-    def _sync_team(self, agent, hops):
-        """Bring newly linked agents into a manager's colleagues (card mode), nearest first."""
+    # Manager levels (improvement/agent-notes, 2026-12-02): st["manager"] is how far the team reaches, 1 or 2 hops,
+    # or "all" (True, as set before levels, means "all"); each click on the switch goes one level further.
+    LEVELS = (1, 2, "all")
+
+    @staticmethod
+    def _level(st):
+        """A manager's level: 1, 2 or "all" (True, from before levels, is "all"); None if not a manager."""
+        m = st.get("manager")
+        return None if not m else m if m in (1, 2) and not isinstance(m, bool) else "all"
+
+    @classmethod
+    def _reach(cls, st):
+        """The hops a manager's team reaches (a large number for "all")."""
+        lv = cls._level(st)
+        return 10 ** 6 if lv == "all" else lv or 0
+
+    def _sync_team(self, agent, hops, far=()):
+        """Bring newly linked agents into a manager's colleagues (card mode), nearest first; members the level
+        no longer reaches (far) leave them."""
         with self._edit(agent) as st:
             if not st.get("manager"):
                 return
             st["team_hops"] = {p: h for p, h in hops.items() if p != agent}
+            gone = [t for t in st.get("team", []) if t in far]
+            if gone:
+                st["team"] = [t for t in st["team"] if t not in gone]
+                st["colleagues"] = [c for c in st.get("colleagues", []) if c not in gone]
+                for t in gone:
+                    (st.get("coll_mode") or {}).pop(t, None)
+                if st.get("coll_mode") == {}:
+                    st.pop("coll_mode")
+                note(st, "Team, beyond this manager's level now, left the colleagues: " + ", ".join(gone))
             added = []
             for p in sorted(st["team_hops"], key=lambda q: (hops[q], q)):
                 if p in st.get("colleagues", []) or p in st.get("team_removed", []):
@@ -1503,13 +1529,20 @@ class Agents:
             if added:
                 note(st, "Team, from the next run (read-only, none of their permissions): " + ", ".join(added))
 
-    def set_manager(self, agent, on):
-        """The ★ Manager switch. Off: the team leaves the colleagues (the owner's own colleagues stay)."""
+    def set_manager(self, agent, on, level=1):
+        """The ★ Manager switch, at a level (LEVELS). Off: the team leaves the colleagues (the owner's own
+        colleagues stay)."""
+        if on and (isinstance(level, bool) or level not in self.LEVELS):
+            level = 1
         with self._edit(agent) as st:
             if on:
-                st["manager"] = True
-                note(st, "Manager on: the agents linked to this one by requests show on its page, and join its "
-                         "colleagues (read-only, none of their permissions).")
+                was = st.get("manager")
+                st["manager"] = level
+                reach = "linked to this one by requests" if level == "all" else \
+                    "within %d request link%s of this one" % (level, "" if level == 1 else "s")
+                note(st, ("Manager on" if not was else "Manager level %s" % level) +
+                     ": the agents %s show on its page, and join its colleagues (read-only, none of their "
+                     "permissions)." % reach)
             else:
                 team = set(st.pop("team", []))
                 for k in ("manager", "team_removed", "team_hops"):
@@ -1538,10 +1571,15 @@ class Agents:
         prompts, refused actions, drafts; edges: a, b and the pair's latest requests), after bringing new
         team members into its colleagues. None if agent isn't a manager."""
         with self.lock:
-            if not (self._load().get(agent) or {}).get("manager"):
+            mst = self._load().get(agent) or {}
+            if not mst.get("manager"):
                 return None
+            lim, level = self._reach(mst), self._level(mst)
         hops, edges = self._team_walk(agent)
-        self._sync_team(agent, hops)
+        far = {p for p, h in hops.items() if h > lim}
+        hops = {p: h for p, h in hops.items() if p not in far}
+        edges = {k: v for k, v in edges.items() if k[0] in hops and k[1] in hops}
+        self._sync_team(agent, hops, far)
         with self.lock:
             data = self._load()
         me = data.get(agent) or {}
@@ -1567,7 +1605,7 @@ class Agents:
                                         "delivered", "reason", "by_agent") if k in x},
                      note=x.get("note", "")[:600], answer=(x.get("answer") or "")[:600],
                      h=note_hash(x.get("note", ""))) for x in ents[-5:]]})
-        return {"nodes": nodes, "edges": out}
+        return {"nodes": nodes, "edges": out, "level": level, "more": len(far)}
 
     def team_status_block(self, agent):
         """A manager run's first lines: one per team member with its status (Q6); "" for other agents."""
@@ -1583,7 +1621,9 @@ class Agents:
                 os.path.join(self.root, n["path"]), n["hops"], "" if n["hops"] == 1 else "s", n["status"],
                 "; waiting for the owner: " + ", ".join(needs) if needs else "",
                 " (removed from your colleagues by the owner)" if n["removed"] else ""))
-        return ("You are a manager: these agents are linked to you by requests (followed until no new one). Their "
+        reach = "followed until no new one" if view["level"] == "all" else "up to %d hop%s away; the owner may widen it" % (
+            view["level"], "" if view["level"] == 1 else "s")
+        return ("You are a manager: these agents are linked to you by requests (" + reach + "). Their "
                 "status as this run starts (only the owner approves or sends for them; to ask one of them, draft a "
                 "request):\n%s\n\n" % "\n".join(lines))
 

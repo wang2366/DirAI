@@ -176,7 +176,8 @@
   #rv-mgr{margin:0 4px;padding:1px 8px;border:1px solid #aaa;border-radius:11px;background:#fff;color:#666;font:12px system-ui;cursor:pointer}
   #rv-mgr.on{background:#fbf0d9;border-color:#a86b00;color:#a86b00;font-weight:600}
   .rv-coll.card{background:#eef4ff} .rv-coll.card button.rv-cname{color:#2563a8} .rv-tteam{font-size:10.5px;color:#a86b00;margin-left:3px}
-  #rv-team{margin:8px 0;padding:6px 8px;border:1px solid #a86b00;border-radius:6px;background:#fffdf7;font:13px system-ui}
+  #rv-requests.mgr{border-color:#a86b00;background:#fffdf7} #rv-requests #rv-mgr{margin:0 6px 0 6px}
+  #rv-team{margin:4px 0 0;padding-top:4px;border-top:1px dashed #a86b00}
   #rv-team svg{display:block;max-width:100%;height:auto} #rv-team .rv-tn,#rv-team .rv-te{cursor:pointer}
   #rv-team .rv-tn:hover rect.box{stroke-width:2.6} #rv-team .rv-te:hover rect{stroke-width:2}
   #rv-teampop{position:absolute;z-index:99999;display:none;max-width:360px;max-height:60vh;overflow:auto;padding:6px 9px;border:1px solid #a86b00;
@@ -357,7 +358,7 @@
     $("rv-collsum").textContent = "Colleagues" + (colls.length ? " (" + colls.length + ")" : "");
     const collKey = JSON.stringify([colls, st.team]);
     // the ★ Manager switch (improvement/agent-notes M1) sits in the Requests bar; its Team section under it
-    if (!!st.manager !== render.manager) render.manager = !!st.manager, renderRequests();
+    if (String(st.manager || "") !== render.manager) render.manager = String(st.manager || ""), renderRequests();
     teamTick(!!st.manager);
     // a chip shows the folder name, or as many trailing path parts as it takes to tell same-named colleagues apart
     const tail = (p, k) => p.split("/").slice(-k).join("/");
@@ -1588,7 +1589,7 @@
     return n.noanswer ? "no answer" : (n.from && n.state === "sent" ? "sent to this agent" : REQ_SAYS[n.state] || n.state);
   }
   function renderRequests() {
-    const reqs = noteList.filter(isReq), mgr = !!(state && state.manager);
+    const reqs = noteList.filter(isReq), mgr = !!(state && state.manager), lvl = mgrLevel();
     let bar = $("rv-requests");
     if (!reqs.length && !mgr) return bar && bar.remove();     // no requests, no team: nothing to manage
     if (!bar) {
@@ -1599,14 +1600,22 @@
     const pairs = {};
     reqs.forEach(n => (pairs[other(n)] = pairs[other(n)] || []).push(n));
     const drafts = reqs.filter(n => n.to && n.state === "draft");
-    bar.innerHTML = `<b title="Requests between this agent and others: hover or tap one">Requests</b>` + Object.keys(pairs).sort().map(o => {
+    // one box: on a manager it is the Team box (title, switch, this agent's own request chips, then the graph);
+    // the ★ Manager switch always sits right after the title (owner, 2026-12-02)
+    bar.classList.toggle("mgr", mgr);
+    bar.innerHTML = (mgr ? `<b title="The agents linked to this one by requests, and their requests">Team</b>`
+      : `<b title="Requests between this agent and others: hover or tap one">Requests</b>`) +
+      `<button id="rv-mgr" class="${mgr ? "on" : ""}" title="${mgr ? "Manager on: the Team box shows " + (lvl === "all" ? "every agent linked to this one by requests" :
+          `the agents within ${lvl} request link${lvl === 1 ? "" : "s"} of this one`) + ". Click: " + (lvl === "all" ? "turn it off (the team leaves its colleagues)" : `reach ${lvl === 1 ? "2 links" : "all linked agents"}`)
+        : "Manager: see the agents that asked this one or that it asked (click again to reach further), and approve or unblock them from here. They also become its read-only colleagues (none of their permissions)"}">${mgr ? "★" : "☆"} Manager${mgr ? " · " + lvl : ""}</button>` +
+      Object.keys(pairs).sort().map(o => {
       const last = pairs[o][pairs[o].length - 1];
       const says = reqSays(last), short = says === REQ_SAYS[last.state] ? REQ_SHORT[last.state] || says : says;
       return `<span class="rv-rchip ${last.state}" data-pair="${attr(o)}" title="${attr((last.to ? "This agent asked " : "Asked by ") + o + ": " + says)}">` +
         `${last.to ? "→" : "←"} ${agentLink(o, true)} <i>${esc(short)}</i></span>`;
-    }).join("") + (drafts.length > 1 ? `<button data-rop="sendall" title="Send all drafts; their answers come back together, when all are in">Send all (${drafts.length})</button>` : "") +
-      `<button id="rv-mgr" class="${mgr ? "on" : ""}" title="${mgr ? "Manager on: the Team below shows every agent linked to this one by requests. Click to turn it off (the team leaves its colleagues)"
-        : "Manager: see every agent linked to this one by requests, and approve or unblock them from here. They also become its read-only colleagues (none of their permissions)"}">${mgr ? "★" : "☆"} Manager</button>`;
+    }).join("") + (drafts.length > 1 ? `<button data-rop="sendall" title="Send all drafts; their answers come back together, when all are in">Send all (${drafts.length})</button>` : "");
+    drawTeam.shown = null;          // the box was rewritten: put the graph back in it
+    drawTeam();
   }
   function entryHtml(n) {
     const g = groupOf(n), k = g.filter(x => x.arrived).length, info = n.to && n.state === "draft" && (reqInfo[n.to] || []);
@@ -1683,6 +1692,8 @@
   document.body.insertAdjacentHTML("beforeend", '<div id="rv-teampop"></div>');
   const TCOL = {working: "#b26b00", queued: "#7b1fa2", unread: "#0b63ce", read: "#2e7d32", closed: "#666", none: "#999", asking: "#c62828"};
   const REQ_COL = {draft: "#c62828", sent: "#0b63ce", done: "#2e7d32", open: "#a86b00", rejected: "#999"};
+  // the ★ Manager level: 1, 2 or "all" (true, from before levels, is "all")
+  function mgrLevel() { const m = state && state.manager; return m === 1 || m === 2 ? m : "all"; }
   const shortName = p => p ? p.split("/").pop() : "top agent";
   const nameLink = p => p ? agentLink(p, true) : "top agent";
   function teamTick(on) {
@@ -1705,10 +1716,11 @@
       drawTeam.shown = null;
       return sec && sec.remove();
     }
-    if (!sec) {
+    if (!sec) {                     // inside the one box (renderRequests), under its title line
+      const bar = $("rv-requests");
+      if (!bar) return;
       sec = document.createElement("div"), sec.id = "rv-team";
-      const card = document.getElementById("dirai-card");
-      if (card) card.after(sec); else (document.querySelector("main") || document.body).prepend(sec);
+      bar.append(sec);
     }
     const key = JSON.stringify(teamView);
     if (key === drawTeam.shown) return;
@@ -1742,8 +1754,11 @@
         `<rect x="${x + 8}" y="${y + 25}" width="${says.length * 6.2 + 12}" height="16" rx="8" fill="${col}"/>` +
         `<text x="${x + 14}" y="${y + 37}" font-size="10.5" fill="#fff">${esc(says)}</text></g>`;
     });
-    sec.innerHTML = `<b>Team</b> <span class="rv-meta">${teamView.nodes.length > 1 ? `${teamView.nodes.length - 1} agent${teamView.nodes.length > 2 ? "s" : ""} linked to this one by requests, ` +
-      "followed until no new one. Click an agent or a request to approve, unblock or send." : "No agent is linked to this one by requests yet."}</span>` + svg + "</svg>";
+    const lv = teamView.level || "all", more = teamView.more || 0;
+    sec.innerHTML = `<span class="rv-meta">${teamView.nodes.length > 1 ? `${teamView.nodes.length - 1} agent${teamView.nodes.length > 2 ? "s" : ""} linked to this one by requests, ` +
+      (lv === "all" ? "followed until no new one" : `up to ${lv} hop${lv === 1 ? "" : "s"} away`) + ". Click an agent or a request to approve, unblock or send."
+      : "No agent " + (lv === "all" ? "is linked to this one by requests yet." : `within ${lv} hop${lv === 1 ? "" : "s"}.`)}` +
+      (more ? ` <i>+${more} more at ${lv + 1}+ hops: click ★ Manager to reach further.</i>` : "") + `</span>` + svg + "</svg>";
   }
   function teamPop(html, ev) {
     const pop = $("rv-teampop");
@@ -1815,9 +1830,10 @@
   });
   document.addEventListener("click", e => {
     if (!(e.target.closest && e.target.closest("#rv-mgr"))) return;
-    const on = !(state && state.manager);
-    if (!on && !confirm("Turn Manager off? The team leaves this agent's colleagues (your own colleagues stay).")) return;
-    api("team", {op: on ? "on" : "off"}).then(r => {
+    // each click reaches one hop further: ☆ → ★ · 1 → ★ · 2 → ★ · all → ☆ (off, after a confirm)
+    const lvl = state && state.manager ? mgrLevel() : 0, next = {0: 1, 1: 2, 2: "all"}[lvl];
+    if (!next && !confirm("Turn Manager off? The team leaves this agent's colleagues (your own colleagues stay).")) return;
+    api("team", next ? {op: "on", level: next} : {op: "off"}).then(r => {
       if (r.error) alert(r.error);
       teamView = r.team || null, teamAt = Date.now();
       drawTeam();
