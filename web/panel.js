@@ -170,8 +170,8 @@
   #rv-requests button{font-size:12px;margin-left:4px}
   .rv-rchip{display:inline-block;margin:2px 4px;padding:1px 8px;border-radius:10px;background:#fff3b0;border:1px solid #e0b400;cursor:pointer}
   .rv-rchip.draft{background:#fdecea;border-color:#c62828;color:#c62828;font-weight:600} .rv-rchip.sent{background:#e8f0fe;border-color:#0b63ce}
-  .rv-rchip.done,.rv-rchip.rejected{opacity:.7}
-  .rv-rentry{margin-top:6px;padding-top:4px;border-top:1px solid #e0b400} .rv-rentry.done,.rv-rentry.rejected{opacity:.75}
+  .rv-rchip.done,.rv-rchip.rejected,.rv-rchip.withdrawn{opacity:.7}
+  .rv-rentry{margin-top:6px;padding-top:4px;border-top:1px solid #e0b400} .rv-rentry.done,.rv-rentry.rejected,.rv-rentry.withdrawn{opacity:.75}
   .rv-rlink{cursor:pointer;color:#c62828;font-weight:600}
   #rv-mgr{margin:0 4px;padding:1px 8px;border:1px solid #aaa;border-radius:11px;background:#fff;color:#666;font:12px system-ui;cursor:pointer}
   #rv-mgr.on{background:#fbf0d9;border-color:#a86b00;color:#a86b00;font-weight:600}
@@ -297,7 +297,7 @@
       const box = $("rv-thread"), top = box.scrollTop, wasAtEnd = atEnd(box);
       const opened = [...box.querySelectorAll(".rv-sel")].map(d => d.open);   // keep expanded quotes expanded
       box.innerHTML = (st.thread.map(m => m.role === "ask" ? askHtml(m) :
-        `<div class="rv-msg rv-${m.role}"><div class="rv-meta">${m.from ? "from " + m.from.split(", ").map(f => agentLink(f, true)).join(", ") + ", sent by you" : m.role}${m.scheduled ? " (scheduled" + (/^(hour|day|week)$/.test(m.scheduled) ? ", every " : ": ") + m.scheduled + ")" : ""}${m.later ? " (sent later, held for " + m.later + ")" : ""}${m.model ? " (" + m.model + ")" : ""} · ${m.time}${m.cost != null ? " · $" + m.cost : ""}</div>${m.selection ? selHtml(m.selection) : ""}${m.notes ? notesHtml(m.notes) : ""}${m.notes_result ? notesResultHtml(m.notes_result) : ""}${m.requests ? requestLinksHtml(m.requests) : ""}${m.role === "claude" ? replyHtml(m) : m.from && m.text ? answersHtml(m.text) : esc(m.text)}</div>`
+        `<div class="rv-msg rv-${m.role}"><div class="rv-meta">${m.from ? "from " + m.from.split(", ").map(f => agentLink(f, true)).join(", ") + ", sent by you" : m.role}${m.scheduled ? " (scheduled" + (/^(hour|day|week)$/.test(m.scheduled) ? ", every " : ": ") + m.scheduled + ")" : ""}${m.later ? " (sent later, held for " + m.later + ")" : ""}${m.model ? " (" + m.model + ")" : ""} · ${m.time}${m.cost != null ? " · $" + m.cost : ""}</div>${m.selection ? selHtml(m.selection) : ""}${m.notes ? notesHtml(m.notes) : ""}${m.notes_result ? notesResultHtml(m.notes_result) : ""}${m.requests ? requestLinksHtml(m.requests) : ""}${m.role === "claude" ? replyHtml(m) : m.from && m.text ? answersHtml(m.text, m.answers) : esc(m.text)}</div>`
       ).join("") || (inbox.length ? "" : '<div class="rv-meta">No comments yet.</div>')) + inboxHtml(inbox, busy);
       box.querySelectorAll(".rv-sel").forEach((d, i) => d.open = !!opened[i]);
       markBroken(box);
@@ -1574,9 +1574,10 @@
   // pair of agents, its pop-up listing the pair's entries. On a draft: Send ▸ To (only you send), Edit,
   // Reject; on a Send all group not all in: "k of n in · Deliver now". The chat links a run's new drafts here.
   const REQ_SAYS = {draft: "draft: waiting for your Send", sent: "sent, waiting for the answer", done: "answered",
-    open: "answered open", rejected: "rejected by you"};
+    open: "answered open", rejected: "rejected by you", withdrawn: "withdrawn by you"};
   // the chip's short label (the full one is in its pop-up and tooltip)
-  const REQ_SHORT = {draft: "needs your Send", sent: "waiting", done: "answered", open: "answered: open", rejected: "rejected"};
+  const REQ_SHORT = {draft: "needs your Send", sent: "waiting", done: "answered", open: "answered: open", rejected: "rejected",
+    withdrawn: "withdrawn"};
   let reqInfo = {};    // state's request_info: {agent: other agents with open requests to it} (R12)
   const other = n => n.to || n.from;
   const groupOf = n => n.group ? noteList.filter(x => x.to && x.group === n.group) : [];
@@ -1616,6 +1617,7 @@
       (info && info.length ? `<div class="rv-meta">It also has open requests from ${info.map(x => agentLink(x, true)).join(", ")}: check they don't clash.</div>` : "") +
       (n.to && n.state === "draft" ? `<div class="rv-row"><button data-rop="send" class="primary" title="Send it to ${attr(n.to)}: one message starts its run (queued if it is busy)">Send ▸</button>` +
         `<button data-rop="edit">Edit</button><button data-rop="reject" title="Don't send it; the agent is told, with your reason">Reject</button></div>` : "") +
+      (n.to && n.state === "sent" && !n.arrived ? `<div class="rv-row"><button data-rop="withdraw" title="Take it back from ${attr(n.to)} (its copy goes, a queued message with it); both agents are told. Then this agent can ask it again">Withdraw</button></div>` : "") +
       (n.to && g.length && k < g.length && g.some(x => x.arrived && !x.delivered) ? `<div class="rv-row"><span class="rv-meta">${k} of ${g.length} in</span>` +
         `<button data-rop="deliver" title="Give the agent the answers in so far; the rest come one by one">Deliver now</button></div>` : "") +
       (n.from && n.state === "open" ? `<div class="rv-row"><button data-rop="resend" title="Send it to this agent again">Send again</button></div>` : "") + `</div>`;
@@ -1642,10 +1644,16 @@
     "If DirAI wasn't restarted since the requests feature came in, restart it (DirAI stop, then DirAI start)."));
   function reqOp(op, id) {
     const n = noteList.find(x => x.id === id), pop = $("rv-notepop"), at = {left: parseFloat(pop.style.left) || scrollX + 20, top: parseFloat(pop.style.top) || scrollY + 80};
-    if (op === "sendall") return reqApi({op: "send", all: true, ids: noteList.filter(x => x.to && x.state === "draft").map(x => x.id)});
+    // seen: the text you read, per request: the server refuses one that changed since (C2)
+    const seen = list => Object.fromEntries(list.map(x => [x.id, x.note || ""]));
+    if (op === "sendall") {
+      const all = noteList.filter(x => x.to && x.state === "draft");
+      return reqApi({op: "send", all: true, ids: all.map(x => x.id), seen: seen(all)});
+    }
     if (!n) return;
     hidePop();
-    if (op === "send") reqApi({op: "send", ids: [id]});
+    if (op === "send") reqApi({op: "send", ids: [id], seen: seen([n])});
+    else if (op === "withdraw") confirm(`Withdraw request ${n.n} from ${n.to}? Its copy there goes; both agents are told.`) && reqApi({op: "withdraw", id});
     else if (op === "deliver") reqApi({op: "deliver", group: n.group});
     else if (op === "edit") noteEditor(`Request ${n.n} to ${n.to}`, n.note || "", at, t => t && noteApi({op: "edit", id, note: t}));
     else if (op === "reject") noteEditor(`Reject request ${n.n} to ${n.to}: why? (the agent is told)`, "", at, t => reqApi({op: "reject", id, reason: t}));
@@ -1755,7 +1763,7 @@
       `<div class="rv-row">${n.denials.some(d => !d.blocked) ? `<button data-top="grant" class="primary" title="Grant them for the retry this starts">Allow once</button>` +
         `<button data-top="grant" data-always="1" title="Grant them, and keep them for that agent">Always allow</button>` : ""}<button data-top="dismiss">Dismiss</button></div>`);
     n.drafts.forEach(d => h += sec(`<div class="rv-meta">Request #${d.n} to ${nameLink(d.to)}, a draft:</div>${esc(d.note)}` +
-      `<div class="rv-row"><button data-top="send" class="primary">Send ▸</button><button data-top="reject">Reject</button></div>`, d.id));
+      `<div class="rv-row"><button data-top="send" data-h="${attr(d.h || "")}" class="primary">Send ▸</button><button data-top="reject">Reject</button></div>`, d.id));
     if (!me) h += sec(`<div class="rv-row">` + (n.removed ? `<button data-top="addback">Add back to the team</button>`
       : n.team ? `<button data-top="remove" title="Out of this agent's colleagues; it stays out until you add it back">Remove from team</button>`
       : `<span class="rv-meta">One of your own colleagues, or none: the team doesn't manage it</span>`) + `</div>`);
@@ -1766,7 +1774,8 @@
       `<div class="rv-tsec" data-tagent="${attr(x.asker)}" data-tid="${attr(x.id)}"><div class="rv-meta">#${x.n} ${esc(shortName(x.asker))} → ` +
       `${esc(shortName(x.to))} · ${esc(x.noanswer ? "no answer" : REQ_SAYS[x.state] || x.state)} · ${esc(x.created || "")}</div>${esc(x.note)}` +
       (x.answer ? `<div class="rv-meta">Answer: ${esc(x.answer)}</div>` : "") + (x.reason ? `<div class="rv-meta">Your reason: ${esc(x.reason)}</div>` : "") +
-      (x.state === "draft" ? `<div class="rv-row"><button data-top="send" class="primary">Send ▸</button><button data-top="reject">Reject</button></div>` : "") +
+      (x.state === "draft" ? `<div class="rv-row"><button data-top="send" data-h="${attr(x.h || "")}" class="primary">Send ▸</button><button data-top="reject">Reject</button></div>` : "") +
+      (x.state === "sent" && !x.arrived ? `<div class="rv-row"><button data-top="withdraw" title="Take it back; both agents are told">Withdraw</button></div>` : "") +
       `</div>`).join("");
   }
   document.addEventListener("click", e => {
@@ -1787,7 +1796,11 @@
     else if (op === "grant") call = api("grant", {agent, always: !!b.dataset.always,
       rules: [...new Set(node.denials.filter(d => !d.blocked).flatMap(d => d.rules))]});
     else if (op === "dismiss") call = api("dismiss", {agent});
-    else if (op === "send") call = api("request", {agent, op: "send", ids: [id]});
+    else if (op === "send") call = api("request", {agent, op: "send", ids: [id], seen: b.dataset.h ? {[id]: b.dataset.h} : {}});
+    else if (op === "withdraw") {
+      if (!confirm("Withdraw this request? Its copy goes; both agents are told.")) return;
+      call = api("request", {agent, op: "withdraw", id});
+    }
     else if (op === "reject") {
       const why = window.prompt("Reject this request: why? (the agent is told)", "");
       if (why === null) return;
@@ -1816,9 +1829,11 @@
     `title="Read it, then send, edit or reject it">drafted ▸</a>`).join(" · ")}</div>`;
   // answers to this agent's requests (agents.py _deliver): one line per answering agent, which opens its note
   // in the Requests bar; the full text the agent got stays folded below (C3, improvement/agent-notes)
-  function answersHtml(text) {
+  // answers: [{to, n}] the server stored on the message (F6); older messages: found in the text
+  function answersHtml(text, answers) {
     const by = {};
-    for (const [, n, to] of text.matchAll(/^Request (\d+) to ([^\s:]+):/gm)) (by[to] = by[to] || []).push(n);
+    if (answers && answers.length) answers.forEach(a => (by[a.to] = by[a.to] || []).push(String(a.n)));
+    else for (const [, n, to] of text.matchAll(/^Request (\d+) to ([^\s:]+):/gm)) (by[to] = by[to] || []).push(n);
     const links = Object.keys(by).map(to => {
       const ns = by[to], x = noteList.find(y => y.to === to && String(y.n) === ns[ns.length - 1]);
       return `Answers from ${agentLink(to, true)} to request${ns.length > 1 ? "s" : ""} ${ns.join(", ")} ` +

@@ -300,6 +300,7 @@ def strip_reply(reply, nums):
 # onto A's entry and gives it to A (agents._requests_answered). All of A's entries with B make the note
 # "A ↔ B" (the panel's Requests bar); each entry has its own state:
 #   A's entry ("to"): draft -> sent -> done | open (B asked back or didn't answer) | rejected (by the owner)
+#                     | withdrawn (the owner took it back before B answered: agents.withdraw_request)
 #   B's entry ("from"): open -> sent (in B's message) -> done | open, as any note
 PAIR_KEEP = 5       # finished entries kept per pair (older ones fold away, R7)
 
@@ -318,7 +319,7 @@ def tree_root(agent_dir):
 
 def _fold(notes, key, other):
     """Keep PAIR_KEEP finished entries of the pair (key "to" or "from" == other), dropping the oldest."""
-    done = [x for x in notes if x.get(key) == other and x.get("state") in ("done", "rejected")]
+    done = [x for x in notes if x.get(key) == other and x.get("state") in ("done", "rejected", "withdrawn")]
     drop = {x["id"] for x in done[:-PAIR_KEEP]} if len(done) > PAIR_KEEP else set()
     return [x for x in notes if x["id"] not in drop]
 
@@ -339,7 +340,7 @@ def ask(agent_dir, tos, text, about="", quote=""):
         busy = [t for t in tos if any(x.get("to") == t and x.get("state") in ("draft", "sent") for x in notes)]
         if busy:
             return [], ("a request to %s is still waiting (drafted or sent, not answered yet): wait for its "
-                        "answer, or ask the owner to send or reject it" % ", ".join(busy))
+                        "answer, or ask the owner to send, reject or withdraw it" % ", ".join(busy))
         if len(notes) + len(tos) > MAX_NOTES:
             return [], "too many notes on this page (at most %d)" % MAX_NOTES
         out = []

@@ -177,6 +177,11 @@ KEEP_LAST = 6
 INBOX_MAX = 20
 
 
+def note_hash(text):
+    """A request's text as the owner sent it (the send record, R1) or saw it (Send's check, C2)."""
+    return hashlib.sha256((text or "").encode()).hexdigest()[:16]
+
+
 def busy(st):
     """True while a run is going or queued; waiting on SLURM jobs doesn't block a new comment."""
     return st.get("status") in ("working", "queued") and not st.get("job_wait")
@@ -1024,7 +1029,7 @@ class Agents:
                                                   **({"from": x["from"]} if x.get("from") else {})) for x in taken]
 
     def comment(self, agent, text, prompt=None, selection=None, scheduled=None, fresh=False, queue=False,
-                catch_up=False, notes=None, from_agent=None):
+                catch_up=False, notes=None, from_agent=None, answers=None):
         """selection: {"text", "heading"} of index.html text the owner selected, quoted in the prompt,
         or {"text", "heading", "file", "lines"} of text in a file of the agent's folder (shown raw at the
         end of index.html, with its line numbers). False if file isn't one of those.
@@ -1035,7 +1040,8 @@ class Agents:
         notes: ids of the owner's sticky notes (notes.py) that go with it, each quoted; text may then be
         empty. They are marked sent (also while queued), and back to open if it isn't sent.
         from_agent: the message comes from that agent, sent by the owner (proposal 77): a request to
-        this agent, or the answers to this agent's requests; the thread shows it as from that agent."""
+        this agent, or the answers to this agent's requests; the thread shows it as from that agent.
+        answers: [{"to", "n"}] of the requests whose answers it carries (_deliver), for the panel (F6)."""
         raw = selection
         if selection:
             selection = self._selection(agent, selection)
@@ -1049,14 +1055,14 @@ class Agents:
         if selection:
             prompt = prompt or selection_prompt(selection, text)
         ok = self._comment(agent, text, prompt, raw, selection, scheduled, fresh, queue, catch_up, shown_notes,
-                           notes if shown_notes else None, from_agent)
+                           notes if shown_notes else None, from_agent, answers)
         if not ok and shown_notes:
             sticky.unsend(os.path.join(self.root, agent), notes)
         return ok
 
     def _comment(self, agent, text, prompt, raw, selection, scheduled, fresh, queue, catch_up, shown_notes, note_ids,
-                 from_agent=None):
-        frm = {"from": from_agent} if from_agent else {}
+                 from_agent=None, answers=None):
+        frm = dict({"from": from_agent} if from_agent else {}, **({"answers": answers} if answers else {}))
         if fresh:
             prompt = SCHEDULED_PROMPT % scheduled + (prompt or text)
         with self._edit(agent) as st:
@@ -1113,7 +1119,7 @@ class Agents:
             m = box[0]
             # its selected file may be gone since: then the text alone
             sent = self.comment(agent, m["text"], selection=m.get("selection"), notes=m.get("notes"),
-                                from_agent=m.get("from")) or \
+                                from_agent=m.get("from"), answers=m.get("answers")) or \
                 (m.get("selection") and self.comment(agent, m["text"], notes=m.get("notes")))
         else:
             parts = []
@@ -1149,38 +1155,91 @@ class Agents:
             else:
                 st.pop("drafts", None)
 
-    def send_request(self, agent, ids, together=False):
+    def send_request(self, agent, ids, together=False, seen=None):
         """The owner's Send ▸ To on the agent's drafts ids: each is copied into the asked agent's notes and
         sent to it (queued if it is busy). together (Send all, 2 or more): their answers are given to the
-        agent as one message when all are in. Returns (how many went, [why each other one didn't])."""
+        agent as one message when all are in. seen: {id: the text the owner read, or its note_hash} (C2):
+        a draft whose text changed since isn't sent. Returns (how many went, [why each other one didn't])."""
         mine = {x["id"]: x for x in sticky.load(self._adir(agent))}
         todo = [mine[i] for i in ids if i in mine and mine[i].get("to") and mine[i].get("state") == "draft"]
+        errors = ["that request is gone or already sent"] if len(todo) < len(ids) else []
+        if seen:
+            moved = [x for x in todo if x["id"] in seen and seen[x["id"]] not in (x["note"], note_hash(x["note"]))]
+            errors += ["request %d to %s changed since you read it: read it again, then send" % (x["n"], x["to"])
+                       for x in moved]
+            todo = [x for x in todo if x not in moved]
         group = secrets.token_hex(3) if together and len(todo) > 1 else None
-        sent, errors = 0, ["that request is gone or already sent"] if len(todo) < len(ids) else []
+        sent = 0
         for x in todo:
             to, link = x["to"], x["link"]
             if to == agent or not os.path.isfile(os.path.join(self._adir(to), "index.html")):
                 errors.append("%s isn't an agent of this tree" % to)
                 continue
             mark = {"group": group} if group else {}
-            with self._edit(agent) as st:      # the send record (R1): only the server writes agents.json
-                st.setdefault("requests", {})[link] = dict(
-                    {"to": to, "time": now(), "hash": hashlib.sha256(x["note"].encode()).hexdigest()[:16]}, **mark)
-            sticky.update(self._adir(agent), lambda n: n.get("to") == to and n.get("link") == link,
-                          state="sent", sent=now()[:16], **mark)
-            copy = sticky.receive(self._adir(to), agent, x)
-            if not self.comment(to, "", notes=[copy["id"]], queue=True, from_agent=agent):   # R8: B's inbox full
-                sticky.remove(self._adir(to), copy["id"])
-                sticky.update(self._adir(agent), lambda n: n.get("to") == to and n.get("link") == link,
-                              state="draft", sent=None, group=None)
+            mine_ = lambda n, to=to, link=link: n.get("to") == to and n.get("link") == link
+            copy = None
+            try:
+                with self._edit(agent) as st:      # the send record (R1): only the server writes agents.json
+                    st.setdefault("requests", {})[link] = dict({"to": to, "time": now(), "hash": note_hash(x["note"])}, **mark)
+                sticky.update(self._adir(agent), mine_, state="sent", sent=now()[:16], **mark)
+                copy = sticky.receive(self._adir(to), agent, x)
+                ok = self.comment(to, "", notes=[copy["id"]], queue=True, from_agent=agent)
+                why = None if ok else "%s has %d messages waiting already: the request stays a draft; send it later" % (
+                    to, INBOX_MAX)                  # R8: B's inbox full
+            except Exception as e:          # F5: whatever failed, the request is a draft again, with no copy left on B
+                ok, why = False, "sending to %s failed (%s): the request stays a draft" % (to, e)
+            if not ok:
+                if copy:
+                    sticky.remove(self._adir(to), copy["id"])
+                sticky.update(self._adir(agent), mine_, state="draft", sent=None, group=None)
                 with self._edit(agent) as st:
-                    st["requests"].pop(link, None)
-                errors.append("%s has %d messages waiting already: the request stays a draft; send it later"
-                              % (to, INBOX_MAX))
+                    (st.get("requests") or {}).pop(link, None)
+                errors.append(why)
                 continue
             sent += 1
         self._count_drafts(agent)
         return sent, errors
+
+    def withdraw_request(self, agent, nid):
+        """The owner's Withdraw on a sent request not answered yet (F1): A's entry becomes "withdrawn", B's
+        copy goes (and a queued message carrying it), the send record goes (a late answer is ignored), and
+        both agents are told with their next message. Then A may ask B again. Returns None or why not."""
+        x = next((n for n in sticky.load(self._adir(agent)) if n["id"] == nid and n.get("to")), None)
+        if x is None or x.get("state") != "sent" or x.get("arrived"):
+            return "That request isn't waiting for an answer (any more)."
+        self._drop_request(agent, x["to"], x["link"], "the owner withdrew it")
+        return None
+
+    def _drop_request(self, asker, to, link, why):
+        """Take the request link of asker back from to: its copy on to (and a queued message that carries
+        it) goes, asker's entry becomes "withdrawn"; both are told why with their next message."""
+        copy = next((n for n in sticky.load(self._adir(to)) if n.get("from") == asker and n.get("link") == link), None)
+        if copy:
+            sticky.remove(self._adir(to), copy["id"])
+        with self._edit(to) as st:
+            box = st.get("inbox") or []
+            for m in list(box):
+                if copy and copy["id"] in (m.get("notes") or []):
+                    m["notes"] = [i for i in m["notes"] if i != copy["id"]]
+                    m["shown_notes"] = [s for s in m.get("shown_notes") or [] if s.get("id") != copy["id"]]
+                    if not m["notes"] and not m.get("text"):
+                        box.remove(m)
+            if not box:
+                st.pop("inbox", None)
+            if copy and copy.get("state") == "sent":    # it is working on it now: told next time
+                st["page_note"] = st.get("page_note", "") + (
+                    "(Request %d from %s was withdrawn: %s. Don't answer it; its note is gone.)\n\n" % (copy["n"], asker, why))
+        group = next((n.get("group") for n in sticky.load(self._adir(asker))
+                      if n.get("to") == to and n.get("link") == link), None)
+        x = sticky.update(self._adir(asker), lambda n: n.get("to") == to and n.get("link") == link,
+                          state="withdrawn", reason=why, group=None)
+        with self._edit(asker) as st:
+            (st.get("requests") or {}).pop(link, None)
+            if x:
+                st["page_note"] = st.get("page_note", "") + "(Your request %d to %s was withdrawn: %s. %s won't answer it; you may ask again.)\n\n" % (
+                    x["n"], to, why, to)
+        if x and group:        # the rest of its Send all group needn't wait for it
+            self._deliver(asker, group)
 
     def reject_request(self, agent, nid, reason=""):
         """The owner's Reject on a draft: it stays on the note, greyed, with the reason; the agent is told
@@ -1204,7 +1263,7 @@ class Agents:
             asker, link = x["from"], x["link"]
             with self._edit(asker) as st:
                 rec = (st.get("requests") or {}).get(link)
-            if not rec or rec["to"] != agent or rec["hash"] != hashlib.sha256(x["note"].encode()).hexdigest()[:16]:
+            if not rec or rec["to"] != agent or rec["hash"] != note_hash(x["note"]):
                 continue
             thread = [dict(e, who=agent) if e.get("who") == "agent" else e for e in x.get("thread") or []]
             got = sticky.update(self._adir(asker), lambda n: n.get("to") == agent and n.get("link") == link,
@@ -1236,7 +1295,8 @@ class Agents:
             for x in members:
                 if not x.get("arrived"):
                     sticky.update(self._adir(agent), lambda n, i=x["id"]: n["id"] == i, group=None)
-        if self.comment(agent, text, queue=True, from_agent=", ".join(whom)):
+        if self.comment(agent, text, queue=True, from_agent=", ".join(whom),
+                        answers=[{"to": x["to"], "n": x["n"]} for x in out]):
             return True
         for x in out:       # its inbox is full: given with a later answer, or by Deliver now
             sticky.update(self._adir(agent), lambda n, i=x["id"]: n["id"] == i, delivered=None)
@@ -1258,11 +1318,15 @@ class Agents:
                 return False
             if text:
                 m["text"] = text
-            else:
-                box.remove(m)
-                if not box:
-                    st.pop("inbox")
-            return True
+                return True
+            box.remove(m)
+            if not box:
+                st.pop("inbox")
+        # a removed request from another agent is withdrawn, so the asker isn't left waiting (F1)
+        ids = set(m.get("notes") or [])
+        for x in [n for n in sticky.load(self._adir(agent)) if n["id"] in ids and n.get("from")]:
+            self._drop_request(x["from"], agent, x["link"], "the owner removed it from %s's queue" % agent)
+        return True
 
     def dismiss_denials(self, agent):
         """Clear the refused actions without granting anything (drops the list's needs-you badge)."""
@@ -1490,7 +1554,8 @@ class Agents:
                           "once_only": e.get("once_only")}
                          for e in st.get("thread", []) if e.get("role") == "ask" and not e.get("answer")] if st.get("asking") else [],
                 "denials": self._denial_info(p, st, data) if st.get("denials") else [],
-                "drafts": [{"id": x["id"], "n": x["n"], "to": x["to"], "note": x.get("note", "")[:300]}
+                "drafts": [{"id": x["id"], "n": x["n"], "to": x["to"], "note": x.get("note", "")[:300],
+                            "h": note_hash(x.get("note", ""))}
                            for x in sticky.load(self._adir(p)) if x.get("to") and x.get("state") == "draft"],
                 "inbox": len(st.get("inbox", [])),
                 "team": p in me.get("team", []), "removed": p in me.get("team_removed", [])})
@@ -1500,7 +1565,8 @@ class Agents:
             out.append({"a": a, "b": b, "entries": [
                 dict({k: x[k] for k in ("id", "n", "to", "asker", "state", "noanswer", "created", "group", "arrived",
                                         "delivered", "reason") if k in x},
-                     note=x.get("note", "")[:600], answer=(x.get("answer") or "")[:600]) for x in ents[-5:]]})
+                     note=x.get("note", "")[:600], answer=(x.get("answer") or "")[:600],
+                     h=note_hash(x.get("note", ""))) for x in ents[-5:]]})
         return {"nodes": nodes, "edges": out}
 
     def team_status_block(self, agent):

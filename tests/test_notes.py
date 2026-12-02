@@ -321,6 +321,7 @@ class RequestsTest(unittest.TestCase):
         self.assertTrue(x["delivered"])
         last = self.last_msg("a")                                             # and given to a
         self.assertEqual(last["from"], "b")
+        self.assertEqual(last["answers"], [{"to": "b", "n": 1}])             # F6: the panel needn't parse the text
         self.assertIn("b answered", last["text"])
         self.assertIn("b's answer (done): rebinned (see #yields on its page, b/index.html)", last["text"])
         self.assertEqual(self.ask("a", "b", "now 5 GeV too").returncode, 0)  # a follow-up: next entry of the pair
@@ -377,6 +378,52 @@ class RequestsTest(unittest.TestCase):
         self.assertIn("stays a draft", errors[0])
         self.assertEqual(self.drafts("a")[0]["state"], "draft")
         self.assertEqual(notes.load(self.d("b")), [])
+
+    def test_send_failure_rolls_back(self):     # F5: an error mid-send leaves a draft and no copy on b
+        self.assertEqual(self.ask("a", "b", "x").returncode, 0)
+        x, = self.drafts("a")
+        with mock.patch.object(self.rv, "comment", side_effect=RuntimeError("disk full")):
+            sent, errors = self.rv.send_request("a", [x["id"]])
+        self.assertEqual(sent, 0)
+        self.assertIn("disk full", errors[0])
+        self.assertEqual(self.drafts("a")[0]["state"], "draft")
+        self.assertEqual(notes.load(self.d("b")), [])
+        self.assertNotIn(x["link"], self.st("a").get("requests", {}))
+
+    def test_send_refuses_changed_text(self):   # C2: Send carries the text you read
+        self.assertEqual(self.ask("a", "b", "rebin to 10 GeV").returncode, 0)
+        x, = self.drafts("a")
+        sent, errors = self.rv.send_request("a", [x["id"]], seen={x["id"]: "rebin to 5 GeV"})
+        self.assertEqual(sent, 0)
+        self.assertIn("changed since you read it", errors[0])
+        self.assertEqual(self.drafts("a")[0]["state"], "draft")
+        self.assertEqual(self.rv.send_request("a", [x["id"]], seen={x["id"]: agents.note_hash("rebin to 10 GeV")}), (1, []))
+
+    def test_withdraw_frees_the_pair(self):     # F1: a sent request no longer blocks the pair forever
+        self.assertEqual(self.ask("a", "b", "x").returncode, 0)
+        x, = self.drafts("a")
+        self.rv.send_request("a", [x["id"]])
+        self.assertIsNotNone(self.rv.withdraw_request("a", "nope"))
+        self.assertIsNone(self.rv.withdraw_request("a", x["id"]))
+        self.assertEqual(self.drafts("a")[0]["state"], "withdrawn")
+        self.assertEqual(notes.load(self.d("b")), [])                         # b's copy is gone
+        self.assertNotIn(x["link"], self.st("a").get("requests", {}))         # a late answer is ignored
+        self.assertIn("request 1 to b was withdrawn", self.st("a")["page_note"])
+        self.assertIn("Request 1 from a was withdrawn", self.st("b")["page_note"])   # b was working on it
+        self.assertIsNotNone(self.rv.withdraw_request("a", x["id"]))          # only once
+        self.assertEqual(self.ask("a", "b", "y").returncode, 0)               # a may ask b again
+
+    def test_removing_a_queued_request_withdraws_it(self):
+        self.assertEqual(self.ask("a", "b", "x").returncode, 0)
+        self.rv.send_request("a", [self.drafts("a")[0]["id"]])                # b works on a's request
+        self.assertEqual(self.ask("c", "b", "y").returncode, 0)
+        y, = self.drafts("c")
+        self.rv.send_request("c", [y["id"]])                                  # c's waits in b's queue
+        m, = self.st("b")["inbox"]
+        self.assertTrue(self.rv.change_inbox("b", m["id"]))
+        self.assertEqual(self.drafts("c")[0]["state"], "withdrawn")
+        self.assertEqual([n["from"] for n in notes.load(self.d("b"))], ["a"])
+        self.assertIn("removed it from b's queue", self.st("c")["page_note"])
 
 
 class NotesBrowserTest(unittest.TestCase):

@@ -384,8 +384,12 @@ class HtmlOnlyHandler(http.server.SimpleHTTPRequestHandler):
         if action == "request":       # requests between agents (proposal 77): the owner's Send / Reject / Deliver now
             op, ids = body.get("op"), [str(i) for i in body.get("ids") or [] if isinstance(i, str)][:notes.MAX_NOTES]
             if op == "send" and ids:
-                sent, errors = AGENTS.send_request(agent, ids, together=bool(body.get("all")))
+                seen = body.get("seen") if isinstance(body.get("seen"), dict) else {}
+                seen = {str(k): v for k, v in seen.items() if isinstance(v, str)}
+                sent, errors = AGENTS.send_request(agent, ids, together=bool(body.get("all")), seen=seen)
                 why = "; ".join(errors)
+            elif op == "withdraw":
+                why = AGENTS.withdraw_request(agent, str(body.get("id") or ""))
             elif op == "reject":
                 why = None if AGENTS.reject_request(agent, str(body.get("id") or ""), str(body.get("reason") or "")) \
                     else "That request is gone or already sent."
