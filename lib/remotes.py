@@ -80,27 +80,12 @@ SHIP = ("bin", "lib", "web", "scripts", "install.sh", "AGENT_RULE.md", "LICENSE"
 BUILD_FILE = "BUILD"
 # Unpacks the tar on stdin into INSTALL_DIR.new, then swaps it in (the previous copy is kept as
 # INSTALL_DIR.old, for a roll back) and links ~/.local/bin/DirAI and the agent rules to it.
-# Restart one tree's server (@ROOT@: its quoted root) with the DirAI in INSTALL_DIR. Which DirAI serves it
-# is read on its own node (it may be a compute node: ssh there, as DirAI does): the dirai_serve path in its
-# wrapper's command line (ps, as macOS has no /proc). From INSTALL_DIR already (or no copy there): DirAI restart, a reload in place.
-# From another checkout: stopped and started from the copy on the same node; inside the job it ran in,
-# unless that was its own sbatch job (dirai-*, which stop cancels): then as a new one (start --job).
+# Restart one tree's server (@ROOT@: its quoted root) with the DirAI in INSTALL_DIR: `DirAI restart` of that
+# copy (on PATH), which reloads in place when the tree's wrapper comes from that copy and otherwise stops and
+# starts it from there (bin/DirAI restart); no server running: start.
 RESTART_SH = r"""
 export PATH="$HOME/.local/bin:$PATH"; R=@ROOT@
-read -r node job _ _ pid _ _ < "$R/www/server_host.txt" 2>/dev/null || { DirAI -C "$R" start; exit; }
-copy=$(cd "$HOME/.local/share/dirai" 2>/dev/null && pwd -P)
-get="ps -o args= -p $pid"
-if [ "$node" = "$(hostname -s)" ]; then cmd=$(eval "$get" 2>/dev/null)
-else cmd=$(ssh -o BatchMode=yes -o ConnectTimeout=10 "$node" "$get" 2>/dev/null); fi
-serve=$(printf '%s\n' $cmd | grep '/bin/dirai_serve$' | head -1)
-from=$(cd "$(dirname "$serve")/.." 2>/dev/null && pwd -P)
-if [ -z "$copy" ] || [ -z "$serve" ] || [ "$from" = "$copy" ]; then exec DirAI -C "$R" restart; fi
-echo "moving from $from to $copy" >&2
-if [ "$job" != nojob ] && squeue -h -j "$job" -o %j 2>/dev/null | grep -q '^dirai-'; then
-    DirAI -C "$R" stop && DirAI -C "$R" start --job
-else
-    DirAI -C "$R" stop && DirAI -C "$R" start "$node"
-fi
+if [ -s "$R/www/server_host.txt" ]; then exec DirAI -C "$R" restart; else exec DirAI -C "$R" start; fi
 """
 INSTALL_SCRIPT = r"""
 set -eu
@@ -842,6 +827,17 @@ class Remotes:
             self.restart_wanted.discard(rec["id"])
             threading.Thread(target=self.restart_tree, args=(rec,), daemon=True).start()
 
+    def restart_self(self):
+        """What `DirAI restart` does for this tree, run detached (its own session, as a move stops this
+        server's wrapper): a USR1 reload when the wrapper comes from the same DirAI folder as the DirAI on the
+        PATH, else a stop + start from that one, so an update to the other folder is the code that runs.
+        Half a second later, so the answer to the request gets out first."""
+        time.sleep(0.5)
+        path = os.pathsep.join([os.path.expanduser("~/.local/bin"), os.environ.get("PATH", "")])
+        exe = (shutil.which("DirAI", path=path) or os.path.join(dirai_config.TOOL_DIR, "bin", "DirAI"))
+        subprocess.Popen([exe, "-C", self.root, "restart", "--no-open"], stdin=subprocess.DEVNULL,
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+
     def restart_tree(self, rec):
         """Restart rec's server there with the DirAI installed in INSTALL_DIR (RESTART_SH): a reload in
         place when it already runs from there, else stopped and started from there on the same node."""
@@ -1126,7 +1122,7 @@ class Remotes:
                 return {"error": "no www/server_host.txt: this server wasn't started with DirAI start"}
             if pid != os.getppid() or fields[5:6] != ["reload"]:
                 return {"error": "this server can't reload itself (started another way): run DirAI restart"}
-            threading.Timer(0.5, os.kill, (pid, signal.SIGUSR1)).start()
+            threading.Thread(target=self.restart_self, daemon=True).start()
             return {"ok": True}
         if op == "restart":
             tid = body.get("tree", "")

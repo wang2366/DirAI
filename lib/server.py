@@ -510,8 +510,8 @@ class HtmlOnlyHandler(http.server.SimpleHTTPRequestHandler):
                 ok = True
             else:
                 ok = False
-        else:
-            return self.send_error(404)
+        else:   # a page newer than this server (an update this server hasn't been restarted for): JSON, as the page reads one
+            return self.send_json({"error": "this server is older than the page: restart it (DirAI restart)", "stale": True}, 404)
         self.send_json({"ok": True} if ok else {"error": "The agent is still working, or there is nothing to do."})
 
     def api_get(self, url):

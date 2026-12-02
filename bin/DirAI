@@ -274,9 +274,27 @@ pull() {   # DirAI's own checkout (lib/self_update.py: checks, git pull --ff-onl
     restart
 }
 
+serve_from() {   # serve_from NODE PID: the DirAI folder whose dirai_serve is that process (empty if unknown)
+    local serve
+    serve=$(printf '%s\n' $(run_on "$1" "ps -o args= -p $2" 2>/dev/null) | grep '/bin/dirai_serve$' | head -1)
+    [[ -n "$serve" ]] && (cd "$(dirname "$serve")/.." 2>/dev/null && pwd -P)
+}
+
 restart() {
     local port; port=$(cfg port)
     read_host || { echo "Not running (no $HOST_FILE). Start it with: DirAI start"; return 1; }
+    # A USR1 reloads server.py from the folder the wrapper was started from. From another folder than
+    # the one this DirAI runs from (an update went there), that would reload the old code: stop + start.
+    local from here; from=$(serve_from "$NODE" "$PID"); here=$(cd "$TOOL" && pwd -P)
+    if [[ -n "$from" && "$from" != "$here" ]]; then
+        echo "moving from $from to $here" >&2
+        local node=$NODE job=$JOB own= n=0
+        [[ "$job" != nojob ]] && [[ "$(sacct -X -n -P -j "$job" --state=PENDING,RUNNING -o JobName 2>/dev/null)" == dirai-* ]] && own=1
+        stop || return 1
+        while (( n++ < 20 )) && run_on "$node" "kill -0 $PID 2>/dev/null"; do sleep 0.5; done   # its cleanup is done
+        if [[ -n "$own" ]]; then start --job; else start "$node"; fi
+        return
+    fi
     run_on "$NODE" "kill -USR1 $PID" || return 1
     sleep 2
     SECONDS=0
