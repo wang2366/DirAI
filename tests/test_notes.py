@@ -552,6 +552,99 @@ class TeamTest(RequestsTest):
         self.assertFalse(entry()["lost"])                                                 # in flight again
         self.assertIsNotNone(self.rv.resend_request("a", entry()["id"]))                  # not twice
 
+    def run_b(self, prompt, answer, jobs_, own=None):
+        """b runs prompt: it answers its copy of a's request (answer: (state, text), or None), and leaves
+        jobs_ running, own of them started by this run (default: all)."""
+        n = [x for x in agents.sticky.load(self.rv._adir("b")) if x.get("from") == "a"][0]["n"]
+        reply = {"role": "claude", "time": agents.now(), "text": "ok"}
+
+        def attempt(*a, **k):
+            if answer:
+                notes.answer(self.rv._adir("b"), n, *answer)
+            return reply, None, [], "s1"
+
+        def wait_for(*a, **k):
+            self.rv.run_jobs["b"] = list(jobs_ if own is None else own)
+            return jobs_
+        self.rv.queue, self.rv.running = [], self.rv.running + 1
+        with mock.patch.object(self.rv, "_attempt", side_effect=attempt), \
+                mock.patch.object(self.rv, "_jobs_to_wait_for", side_effect=wait_for):
+            self.rv._run("b", prompt)
+        return n
+
+    def test_request_waits_only_for_its_own_jobs(self):
+        self.link("a", "b")
+        n = [x for x in agents.sticky.load(self.rv._adir("b")) if x.get("from") == "a"][0]["n"]
+        self.run_b("Agent a asked you, and the owner sent 1 sticky note on your page (note %d)." % n, ("open", "deploying"), ["L5"])
+        self.run_b("start the long sweep", None, ["L5", "L6"], own=["L6"])                # other work: L6
+        a_entry = lambda: [x for x in agents.sticky.load(self.rv._adir("a")) if x.get("to") == "b"][-1]
+        self.assertEqual(a_entry()["progress"], "waits for b's job L5")                   # not L6
+        self.assertEqual(self.st("b")["job_requests"], {[x for x in agents.sticky.load(self.rv._adir("b"))
+                                                         if x.get("from") == "a"][0]["id"]: ["L5"]})
+        got = []
+        with mock.patch.object(agents.jobs, "slurm_active", return_value=[]), \
+                mock.patch.object(agents.jobs, "agent_jobs", return_value=[{"id": "L6"}]), \
+                mock.patch.object(agents.jobs, "report", return_value="L5: exit 0"), \
+                mock.patch.object(self.rv, "_enqueue", side_effect=lambda ag, p: got.append((ag, p))):
+            self.rv.check_job_waits()                                                     # L5 ended, L6 still runs
+        self.assertEqual(notes.prompt_notes(got[0][1]), [n])                               # the request goes now
+        self.assertIn("Jobs L6 are still running", got[0][1])
+        self.assertNotIn("job_requests", self.st("b"))
+        self.run_b(got[0][1], ("done", "deployed"), ["L6"], own=[])
+        self.assertEqual((a_entry()["state"], a_entry()["answer"]), ("done", "deployed"))  # replied before L6 ends
+        self.assertEqual(self.st("b")["job_wait"]["jobs"], ["L6"])                        # b still waits on L6
+
+    def test_request_answer_waits_for_the_job(self):
+        self.link("a", "b")
+        n = [x for x in agents.sticky.load(self.rv._adir("b")) if x.get("from") == "a"][0]["n"]
+        self.run_b("Agent a asked you, and the owner sent 1 sticky note on your page (note %d)." % n, ("open", "deploying, job L5"), ["L5"])
+        a_entry = lambda: [x for x in agents.sticky.load(self.rv._adir("a")) if x.get("to") == "b"][-1]
+        self.assertEqual((a_entry()["state"], a_entry().get("answer"), a_entry()["progress"]),
+                         ("sent", None, "waits for b's job L5"))                         # a isn't told yet
+        self.assertEqual(len(self.st("b")["job_requests"]), 1)
+        got = []
+        with mock.patch.object(agents.jobs, "slurm_active", return_value=[]), \
+                mock.patch.object(agents.jobs, "agent_jobs", return_value=[]), \
+                mock.patch.object(agents.jobs, "report", return_value="L5: exit 0"), \
+                mock.patch.object(self.rv, "_enqueue", side_effect=lambda ag, p: got.append((ag, p))):
+            self.rv.check_job_waits()
+        self.assertEqual(got[0][0], "b")
+        self.assertEqual(notes.prompt_notes(got[0][1]), [n])                               # the request comes again
+        self.assertIn("L5: exit 0", got[0][1])
+        self.assertIn("only this answer goes back", got[0][1])
+        self.assertNotIn("job_requests", self.st("b"))
+        self.run_b(got[0][1], ("done", "deployed, see #deploy"), [])
+        x = a_entry()
+        self.assertEqual((x["state"], x["answer"], x.get("progress")), ("done", "deployed, see #deploy", None))   # one reply, the result
+
+    def test_other_work_meanwhile_keeps_the_request_for_the_job(self):
+        self.link("a", "b")
+        n = [x for x in agents.sticky.load(self.rv._adir("b")) if x.get("from") == "a"][0]["n"]
+        self.run_b("Agent a asked you, and the owner sent 1 sticky note on your page (note %d)." % n, ("open", "deploying"), ["L5"])
+        with self.rv._edit("b") as st:                                                    # the owner comments: the wait
+            st.pop("job_wait")                                                            # is dropped, b runs it
+        self.run_b("hello", ("open", "deploying"), [])                                    # L5 ended meanwhile
+        a_entry = lambda: [x for x in agents.sticky.load(self.rv._adir("a")) if x.get("to") == "b"][-1]
+        self.assertEqual((a_entry()["state"], a_entry().get("answer")), ("sent", None))   # still held
+        self.assertEqual(self.st("b")["job_wait"]["jobs"], ["L5"])                        # waits on L5 again
+        got = []
+        with mock.patch.object(agents.jobs, "slurm_active", return_value=[]), \
+                mock.patch.object(agents.jobs, "agent_jobs", return_value=[]), \
+                mock.patch.object(agents.jobs, "report", return_value="L5: exit 0"), \
+                mock.patch.object(self.rv, "_enqueue", side_effect=lambda ag, p: got.append((ag, p))):
+            self.rv.check_job_waits()
+        self.assertEqual(notes.prompt_notes(got[0][1]), [n])                               # carried with L5's result
+
+    def test_held_request_goes_back_if_the_owner_cancels_the_wait(self):
+        self.link("a", "b")
+        n = [x for x in agents.sticky.load(self.rv._adir("b")) if x.get("from") == "a"][0]["n"]
+        self.run_b("Agent a asked you, and the owner sent 1 sticky note on your page (note %d)." % n, ("open", "deploying"), ["L5"])
+        self.assertTrue(self.rv.cancel("b"))
+        self.run_b("hello", ("open", "deploying"), [])
+        x = [x for x in agents.sticky.load(self.rv._adir("a")) if x.get("to") == "b"][-1]
+        self.assertEqual((x["state"], x["answer"]), ("open", "deploying"))                # not held forever
+        self.assertNotIn("job_requests", self.st("b"))
+
     def test_remove_stays_removed_and_off_keeps_yours(self):
         self.rv.add_colleague("a", "d")
         self.link("a", "b")

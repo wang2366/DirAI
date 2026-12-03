@@ -252,7 +252,13 @@ def notes_prompt(sels, text):
 REQUEST_RULES = ("\n\nA request's answer goes to the agent that asked, as you write it: put results on your page "
                  "and link to them (#id) rather than pasting them. Work in your own folder only. Never quote one "
                  "agent's request, or your answer to it, to another agent. If two requests clash, answer both "
-                 "open and say what clashes.")
+                 "open and say what clashes. If the result needs a job you start (local, SLURM, Modal), say so in "
+                 "your answer and end the run: the request comes back to you with the job's result, and only your "
+                 "answer then goes to the agent that asked.")
+
+# L3 (improvement/agent-notes): the job-done message carries the requests that waited for the jobs
+JOB_REQUESTS_NOTE = ("These requests waited for the jobs above. Answer each one now, with the result: only this "
+                     "answer goes back to the agent that asked (your earlier answer stayed on your page).")
 
 
 def request_part(n, x):

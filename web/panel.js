@@ -1586,6 +1586,7 @@
     const g = groupOf(n), k = g.filter(x => x.arrived).length;
     if (n.to && g.length && n.state !== "draft" && g.some(x => !x.delivered)) return `${k} of ${g.length} in`;
     if (n.by_agent) return "withdrawn by this agent";      // its own draft, taken back (T1)
+    if (n.to && n.state === "sent" && n.progress) return "in progress: " + n.progress;   // L3: its answer waits for a job
     return n.noanswer ? "no answer" : (n.from && n.state === "sent" ? "sent to this agent" : REQ_SAYS[n.state] || n.state);
   }
   function renderRequests() {
@@ -1747,7 +1748,7 @@
       const [p, q] = a.x <= b.x ? [a, b] : [b, a], y1 = p.y + H / 2, y2 = q.y + H / 2, same = p.x === q.x;
       const d = same ? `M${p.x + W},${y1} C${p.x + W + 50},${y1} ${q.x + W + 50},${y2} ${q.x + W},${y2}` : `M${p.x + W},${y1} L${q.x},${y2}`;
       const mx = same ? p.x + W + 38 : (p.x + W + q.x) / 2, my = (y1 + y2) / 2;
-      const label = last.n ? `#${last.n} ${REQ_SHORT[last.state] || last.state}` : "";
+      const label = last.n ? `#${last.n} ${last.state === "sent" && last.progress ? "in progress" : REQ_SHORT[last.state] || last.state}` : "";
       svg += `<g class="rv-te" data-tedge="${i}"><title>${esc(shortName(e.a))} ↔ ${esc(shortName(e.b))}: ${e.entries.length} request${e.entries.length === 1 ? "" : "s"}</title>` +
         `<path d="${d}" fill="none" stroke="transparent" stroke-width="12"/>` +
         `<path d="${d}" fill="none" stroke="${col}" stroke-width="1.8"${last.state === "draft" ? ' stroke-dasharray="5 4"' : ""}/>` +
@@ -1799,7 +1800,7 @@
   function edgeHtml(e) {
     return `<div><b>${nameLink(e.a)} ↔ ${nameLink(e.b)}</b> · ${e.entries.length} request${e.entries.length === 1 ? "" : "s"}</div>` + e.entries.map(x =>
       `<div class="rv-tsec" data-tagent="${attr(x.asker)}" data-tid="${attr(x.id)}"><div class="rv-meta">#${x.n} ${esc(shortName(x.asker))} → ` +
-      `${esc(shortName(x.to))} · ${esc(x.noanswer ? "no answer" : x.by_agent ? "withdrawn by " + shortName(x.asker) : REQ_SAYS[x.state] || x.state)} · ${esc(x.created || "")}</div>${esc(x.note)}` +
+      `${esc(shortName(x.to))} · ${esc(x.noanswer ? "no answer" : x.by_agent ? "withdrawn by " + shortName(x.asker) : x.state === "sent" && x.progress ? "in progress: " + x.progress : REQ_SAYS[x.state] || x.state)} · ${esc(x.created || "")}</div>${esc(x.note)}` +
       (x.answer ? `<div class="rv-meta">Answer: ${esc(x.answer)}</div>` : "") + (x.reason ? `<div class="rv-meta">${x.by_agent ? "Its reason" : "Your reason"}: ${esc(x.reason)}</div>` : "") +
       (x.state === "draft" ? `<div class="rv-row"><button data-top="send" data-h="${attr(x.h || "")}" class="primary">Send ▸</button><button data-top="reject">Reject</button></div>` : "") +
       (x.state === "sent" && !x.arrived ? `<div class="rv-row">` + (x.lost ? `<span class="rv-meta">${esc(shortName(x.to))} is idle and never answered: its run was lost?</span> ` +

@@ -51,7 +51,7 @@ from dirai_config import load_json
 from agent_permissions import (ALWAYS_DENY, DEFAULT_ALLOW, SCRIPT_HINT, always_denied, covered, denial_rules,
                                 describe_denial, extra_dirs, folder_covers, is_heredoc, keepable, mcp_config, path_grants,
                                 request_denial, shared_grants, split_command, unusable)
-from agent_prompts import (ANSWERS_PROMPT, APPROVAL, CARD_FIX, GIT_PROMPT, LIMIT_RETRY, LONG_WORK, NEW_CHAT_MARK, NOTE_CMD, NOTES_FIX, QUEUED_PROMPT, SEL_MAX,
+from agent_prompts import (ANSWERS_PROMPT, APPROVAL, CARD_FIX, GIT_PROMPT, JOB_REQUESTS_NOTE, LIMIT_RETRY, LONG_WORK, NEW_CHAT_MARK, NOTE_CMD, NOTES_FIX, QUEUED_PROMPT, SEL_MAX,
                             STARTER_INDEX, SYSTEM_PROMPT, fresh_prompt, notes_prompt, selection_lines, selection_prompt)
 import notes as sticky
 
@@ -485,6 +485,7 @@ class Agents:
         self.procs = {}         # agent -> its running claude process (for Cancel)
         self.run_pids = {}      # agent -> pids of the processes its current run started (session leaders), for
                                 # jobs.adopt_strays: what they leave running becomes the agent's local jobs
+        self.run_jobs = {}      # agent -> the jobs its run just ended started (for the requests it carried)
         self.live = {}          # agent -> its run's LiveRun (stdin, prompts waiting for the owner)
         self.cancelled = set()  # agents whose run the owner cancelled
         self.hold_until = 0     # no Claude run starts before this (usage limit, login)
@@ -817,6 +818,8 @@ class Agents:
                     self.queue.remove(item)
                 for k in ("job_wait", "queued_until", "pending", "queued_reason"):
                     st.pop(k, None)
+                if st.get("job_requests"):  # with no jobs left to wait for, they go back at the next run's end
+                    st["job_requests"] = {i: [] for i in st["job_requests"]}
                 st["status"] = "unread"
                 note(st, "Cancelled by the owner.")
                 return True
@@ -1300,7 +1303,7 @@ class Agents:
             got = sticky.update(self._adir(asker), lambda n: n.get("to") == agent and n.get("link") == link,
                                 state=x["state"], answer=x.get("answer") or "(no answer)", at=x.get("at"),
                                 thread=thread, noanswer=True if x.get("noanswer") else None,
-                                arrived=now()[:16], delivered=None)
+                                arrived=now()[:16], delivered=None, progress=None)
             if got:
                 self._deliver(asker, got.get("group"))
 
@@ -1633,7 +1636,7 @@ class Agents:
             ents = sorted(by_link.values(), key=lambda x: (x.get("created", ""), x.get("n", 0)))
             out.append({"a": a, "b": b, "entries": [
                 dict({k: x[k] for k in ("id", "n", "to", "asker", "state", "noanswer", "created", "group", "arrived",
-                                        "delivered", "reason", "by_agent") if k in x},
+                                        "delivered", "reason", "by_agent", "progress") if k in x},
                      note=x.get("note", "")[:600], answer=(x.get("answer") or "")[:600],
                      h=note_hash(x.get("note", "")), lost=bool(self._lost_copy(x, data))) for x in ents[-5:]]})
         return {"nodes": nodes, "edges": out, "level": level, "more": len(far)}
@@ -2489,6 +2492,36 @@ class Agents:
                          "to continue." % (", ".join(ids), MAX_AUTO))
             elif ids:
                 self._start_job_wait(st, ids)
+                # L3 (improvement/agent-notes): a request this run carried waits for the jobs; only the answer
+                # of the run their end starts goes back, so the asker gets one reply, with the result
+                held = {x["id"] for x in sticky.load(os.path.join(self.root, agent))
+                        if x.get("from") and x["id"] in {r["id"] for r in result or []}}
+                own = self.run_jobs.get(agent)      # the jobs this run started (lock held); unknown: all
+                own = ids if own is None else [i for i in own if i in ids]
+                if held and own:    # each waits for its own run's jobs; a run that started none answers now
+                    st["job_requests"] = dict(st.get("job_requests") or {}, **{i: own for i in held})
+                    result = [r for r in result if r["id"] not in held]
+            req = st.get("job_requests") or {}
+            if (any(req.values()) and not st.get("job_wait") and st.get("auto_runs", 0) < MAX_AUTO):
+                # a message ran in between (it drops the wait) and the jobs ended meanwhile: wait on them
+                # again, so the next check sends the job-done message that carries the requests
+                self._start_job_wait(st, sorted({j for js in req.values() for j in js}))
+            held = dict(req) if st.get("job_wait") else {}
+            late = [{"id": i} for i, js in req.items() if i not in held or not js]
+            if late:        # the owner cancelled the wait (it empties their jobs), or too many automatic
+                for r in late:      # runs: they go back as they are, not held forever
+                    req.pop(r["id"])
+                held = {i: js for i, js in held.items() if js}
+                st["job_requests"] = req
+                result = (result or []) + [r for r in late if r["id"] not in {x["id"] for x in result or []}]
+            if not req:
+                st.pop("job_requests", None)
+        self.run_jobs.pop(agent, None)
+        for x in sticky.load(os.path.join(self.root, agent)):
+            if x.get("from") and x["id"] in held:      # the asker's entry says it is in progress
+                js = held[x["id"]]
+                sticky.update(self._adir(x["from"]), lambda n, x=x: n.get("to") == agent and n.get("link") == x["link"],
+                              progress="waits for %s's job%s %s" % (agent, "" if len(js) == 1 else "s", ", ".join(js)))
         if result:      # requests from other agents in this run: back to them (proposal 77)
             self._requests_answered(agent, result)
 
@@ -2537,10 +2570,15 @@ class Agents:
             with self.lock:
                 mine = tuple(self.run_pids.get(agent, ()))
                 others = tuple(p.pid for a, p in self.procs.items() if a != agent)
-            jobs.adopt_strays(agent_dir, since, mine, others)
+            strays = jobs.adopt_strays(agent_dir, since, mine, others) or []
+        else:
+            strays = []
         running = [jobs.base_id(j["id"]) for j in jobs.agent_jobs(agent_dir, fresh=True, slurm_jobs=sl)]
         live = {slurm.base_id(j["id"]) for j in sl} | set(running)
         ids = [i for i in dict.fromkeys(cand) if i in live]
+        if agent is not None:       # this run's own jobs: what a request it carried waits for
+            with self.lock:
+                self.run_jobs[agent] = ids + [jobs.base_id(i) for i in strays if jobs.base_id(i) in live]
         for i in running:
             if i not in ids:
                 ids.append(i)
@@ -2567,7 +2605,8 @@ class Agents:
         """One pass over the agents waiting on jobs (SLURM, local, Modal): message each agent
         whose jobs have all ended."""
         with self.lock:
-            watched = {p: st["job_wait"]["jobs"] for p, st in self._load().items() if st.get("job_wait")}
+            watched = {p: (st["job_wait"]["jobs"], st.get("job_requests") or {})
+                       for p, st in self._load().items() if st.get("job_wait")}
         if not watched:
             return
         active = jobs.slurm_active()
@@ -2575,24 +2614,31 @@ class Agents:
             return
         live = {slurm.base_id(j["id"]) for j in active}
         done, waiting = {}, {}
-        for p, ids in watched.items():
+        for p, (ids, req) in watched.items():
             running = [jobs.base_id(j["id"]) for j in jobs.agent_jobs(os.path.join(self.root, p), slurm_jobs=active)]
             mine = [i for i in ids if i in live or i in running]
             for i in running:
                 if i not in mine:
                     mine.append(i)
-            (waiting if mine else done)[p] = mine or ids
+            # a request whose own jobs have all ended goes now, even if other jobs of the agent still run
+            ready = [i for i, js in req.items() if js and not set(js) & set(mine)]
+            if mine:
+                waiting[p] = mine
+            if not mine or ready:
+                ended = [i for i in ids if i not in mine]
+                ended += [j for r in ready for j in req[r] if j not in ended]
+                done[p] = (ended or ids, ready if mine else list(req), mine)
         with self._edit() as data:     # keep the status bar's "Waiting for ..." line current
             for p, mine in waiting.items():
                 st = data.get(p)
                 if st and st.get("job_wait"):
                     st["working_on"] = self._waiting_text(mine)
-        for agent, ids in done.items():
+        for agent, (ids, ready, still) in done.items():
             report = jobs.report(ids, os.path.join(self.root, agent))
             with self._edit(agent) as st:
                 if not st.get("job_wait"):
                     continue
-                st.pop("job_wait")
+                st.pop("job_wait")      # with jobs still running, this run's end waits on them again
                 st["auto_runs"] = st.get("auto_runs", 0) + 1
                 note(st, "Jobs finished:\n" + report)
                 st["working_on"], st["started"] = "Check the finished jobs %s" % ", ".join(ids), None
@@ -2600,5 +2646,25 @@ class Agents:
                         "waiting on have ended:\n%s\n\nCheck their output and logs, update index.html "
                         "and its summary card with the results, and reply with a short summary. If you submit new "
                         "jobs, end your reply; you will be messaged again when they finish." % report)
-                prompt = text if st.get("session_id") or not st["thread"] else fresh_prompt(st["thread"], text)
+                if still:
+                    text = text.replace("The jobs you were waiting on have ended",
+                                        "Some of the jobs you were waiting on have ended") + (
+                        " Jobs %s are still running; you will be messaged again when they end." % ", ".join(still))
+                req = st.get("job_requests") or {}
+                held = [i for i in ready if i in req]
+                for i in held:
+                    req.pop(i)
+                if req:
+                    st["job_requests"] = req
+                else:
+                    st.pop("job_requests", None)
+            if held:    # L3: the requests that waited for these jobs come with their result, to be answered now
+                for i in held:
+                    sticky.update(self._adir(agent), lambda n, i=i: n["id"] == i, state="open")
+                carried, _ = self._notes(agent, held, text)
+                if carried:
+                    text = carried + "\n\n" + JOB_REQUESTS_NOTE
+            with self.lock:
+                st = self._load().get(agent) or {}
+                prompt = text if st.get("session_id") or not st.get("thread") else fresh_prompt(st["thread"], text)
             self._enqueue(agent, prompt)
