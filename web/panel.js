@@ -1608,7 +1608,9 @@
       `<button id="rv-mgr" class="${mgr ? "on" : ""}" title="${mgr ? "Manager on: the Team box shows " + (lvl === "all" ? "every agent linked to this one by requests" :
           `the agents within ${lvl} request link${lvl === 1 ? "" : "s"} of this one`) + ". Click: " + (lvl === "all" ? "turn it off (the team leaves its colleagues)" : `reach ${lvl === 1 ? "2 links" : "all linked agents"}`)
         : "Manager: see the agents that asked this one or that it asked (click again to reach further), and approve or unblock them from here. They also become its read-only colleagues (none of their permissions)"}">${mgr ? "★" : "☆"} Manager${mgr ? " · " + lvl : ""}</button>` +
-      Object.keys(pairs).sort().map(o => {
+      // P1 (improvement/agent-notes): on a manager, a pair drawn in the graph has no chip (its edge opens the
+      // same pop-up); only pairs the graph doesn't show keep one
+      Object.keys(pairs).sort().filter(o => !(mgr && teamView && teamView.nodes.some(n => n.path === o))).map(o => {
       const last = pairs[o][pairs[o].length - 1];
       const says = reqSays(last), short = says === REQ_SAYS[last.state] ? REQ_SHORT[last.state] || says : says;
       return `<span class="rv-rchip ${last.state}" data-pair="${attr(o)}" title="${attr((last.to ? "This agent asked " : "Asked by ") + o + ": " + says)}">` +
@@ -1627,7 +1629,8 @@
       (info && info.length ? `<div class="rv-meta">It also has open requests from ${info.map(x => agentLink(x, true)).join(", ")}: check they don't clash.</div>` : "") +
       (n.to && n.state === "draft" ? `<div class="rv-row"><button data-rop="send" class="primary" title="Send it to ${attr(n.to)}: one message starts its run (queued if it is busy)">Send ▸</button>` +
         `<button data-rop="edit">Edit</button><button data-rop="reject" title="Don't send it; the agent is told, with your reason">Reject</button></div>` : "") +
-      (n.to && n.state === "sent" && !n.arrived ? `<div class="rv-row"><button data-rop="withdraw" title="Take it back from ${attr(n.to)} (its copy goes, a queued message with it); both agents are told. Then this agent can ask it again">Withdraw</button></div>` : "") +
+      (n.to && n.state === "sent" && !n.arrived ? `<div class="rv-row">` + (teamLost(n.id) ? `<span class="rv-meta">${esc(shortName(n.to))} is idle and never answered: its run was lost?</span> ` +
+        `<button data-rop="sendagain" class="primary" title="Give ${attr(shortName(n.to))} this request again, unchanged">Send again ▸</button>` : "") + `<button data-rop="withdraw" title="Take it back from ${attr(n.to)} (its copy goes, a queued message with it); both agents are told. Then this agent can ask it again">Withdraw</button></div>` : "") +
       (n.to && g.length && k < g.length && g.some(x => x.arrived && !x.delivered) ? `<div class="rv-row"><span class="rv-meta">${k} of ${g.length} in</span>` +
         `<button data-rop="deliver" title="Give the agent the answers in so far; the rest come one by one">Deliver now</button></div>` : "") +
       (n.from && n.state === "open" ? `<div class="rv-row"><button data-rop="resend" title="Send it to this agent again">Send again</button></div>` : "") + `</div>`;
@@ -1668,6 +1671,7 @@
     else if (op === "edit") noteEditor(`Request ${n.n} to ${n.to}`, n.note || "", at, t => t && noteApi({op: "edit", id, note: t}));
     else if (op === "reject") noteEditor(`Reject request ${n.n} to ${n.to}: why? (the agent is told)`, "", at, t => reqApi({op: "reject", id, reason: t}));
     else if (op === "resend") post("comment", {text: "", notes: [id]});
+    else if (op === "sendagain") reqApi({op: "resend", id});      // its run on the asked agent was lost (S2)
   }
   document.addEventListener("mouseover", e => {
     const c = e.target.closest && e.target.closest(".rv-rchip");
@@ -1703,13 +1707,16 @@
     }
     if (Date.now() - teamAt < 15000) return;
     teamAt = Date.now();
-    api("team", {op: "view"}).then(r => { teamView = r.team || null; drawTeam(); }).catch(() => {});
+    api("team", {op: "view"}).then(r => { teamView = r.team || null; renderRequests(); }).catch(() => {});   // chips depend on it (P1)
   }
-  function nodeSays(n) {
-    if (n.asks.length || n.denials.length) return ["needs you", TCOL.asking];
-    if (n.drafts.length) return [n.drafts.length + " draft" + (n.drafts.length > 1 ? "s" : "") + " to send", REQ_COL.draft];
-    return [(LABEL[n.status] || n.status) + (n.removed ? " · removed" : ""), TCOL[n.status] || "#999"];
+  // a node's status, always, as [text, colour] (P2: what waits for you is a second pill, nodeNeeds)
+  const nodeSays = n => [(LABEL[n.status] || n.status) + (n.removed ? " · removed" : ""), TCOL[n.status] || "#999"];
+  function nodeNeeds(n) {
+    const d = n.drafts.length;
+    return [n.asks.length || n.denials.length ? "needs you" : "", d ? d + " draft" + (d > 1 ? "s" : "") + " to send" : ""].filter(Boolean).join(" · ");
   }
+  // a request of the page's agent the Team view found sent, unanswered, with its agent idle (S2)
+  function teamLost(id) { return !!(teamView && teamView.edges.some(e => e.entries.some(x => x.id === id && x.lost))); }
   function drawTeam() {
     let sec = $("rv-team");
     if (!teamView) {
@@ -1725,11 +1732,12 @@
     const key = JSON.stringify(teamView);
     if (key === drawTeam.shown) return;
     drawTeam.shown = key;
-    const W = 190, H = 46, CW = 260, RH = 62, cols = {}, pos = {};
+    // P3: columns 110 px apart, so an edge's label fits between them; room on the right for same-hop curves
+    const W = 210, H = 46, CW = 320, RH = 62, cols = {}, pos = {};
     teamView.nodes.forEach(n => (cols[n.hops] = cols[n.hops] || []).push(n));
     const hopsList = Object.keys(cols).map(Number), rows = Math.max(...Object.values(cols).map(c => c.length));
     Object.values(cols).forEach(c => c.forEach((n, i) => pos[n.path] = {x: 10 + n.hops * CW, y: 24 + i * RH}));
-    const w = 20 + Math.max(...hopsList) * CW + W + 60, h = 30 + rows * RH;
+    const w = 20 + Math.max(...hopsList) * CW + W + 110, h = 30 + rows * RH;
     let svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" font-family="system-ui,sans-serif">` +
       hopsList.map(k => `<text x="${10 + k * CW}" y="14" font-size="11" fill="#777" font-style="italic">${k ? k + " hop" + (k > 1 ? "s" : "") : "this agent"}</text>`).join("");
     teamView.edges.forEach((e, i) => {
@@ -1747,12 +1755,15 @@
           `<text x="${mx}" y="${my + 3}" font-size="10.5" fill="${col}" text-anchor="middle">${esc(label)}</text>` : "") + `</g>`;
     });
     teamView.nodes.forEach(n => {
-      const {x, y} = pos[n.path], [says, col] = nodeSays(n), name = shortName(n.path);
+      const {x, y} = pos[n.path], [says, col] = nodeSays(n), needs = nodeNeeds(n), name = shortName(n.path);
+      const sw = says.length * 6.2 + 12, nx = x + 8 + sw + 4;
       svg += `<g class="rv-tn" data-tnode="${attr(n.path)}" opacity="${n.removed ? 0.45 : 1}"><title>${esc(n.path || "the tree's top agent")}</title>` +
-        `<rect class="box" x="${x}" y="${y}" width="${W}" height="${H}" rx="6" fill="#fff" stroke="${col}" stroke-width="${n.hops ? 1.4 : 2.4}"/>` +
-        `<text x="${x + 8}" y="${y + 18}" font-size="12" font-weight="600" fill="#222">${n.hops ? "" : "★ "}${esc(name.length > 26 ? name.slice(0, 25) + "…" : name)}</text>` +
-        `<rect x="${x + 8}" y="${y + 25}" width="${says.length * 6.2 + 12}" height="16" rx="8" fill="${col}"/>` +
-        `<text x="${x + 14}" y="${y + 37}" font-size="10.5" fill="#fff">${esc(says)}</text></g>`;
+        `<rect class="box" x="${x}" y="${y}" width="${W}" height="${H}" rx="6" fill="#fff" stroke="${needs ? TCOL.asking : col}" stroke-width="${n.hops ? 1.4 : 2.4}"/>` +
+        `<text x="${x + 8}" y="${y + 18}" font-size="12" font-weight="600" fill="#222">${n.hops ? "" : "★ "}${esc(name.length > 29 ? name.slice(0, 28) + "…" : name)}</text>` +
+        `<rect x="${x + 8}" y="${y + 25}" width="${sw}" height="16" rx="8" fill="${col}"/>` +
+        `<text x="${x + 14}" y="${y + 37}" font-size="10.5" fill="#fff">${esc(says)}</text>` +
+        (needs ? `<rect x="${nx}" y="${y + 25}" width="${needs.length * 6.2 + 12}" height="16" rx="8" fill="${TCOL.asking}"/>` +
+          `<text x="${nx + 6}" y="${y + 37}" font-size="10.5" fill="#fff">${esc(needs)}</text>` : "") + `</g>`;
     });
     const lv = teamView.level || "all", more = teamView.more || 0;
     sec.innerHTML = `<span class="rv-meta">${teamView.nodes.length > 1 ? `${teamView.nodes.length - 1} agent${teamView.nodes.length > 2 ? "s" : ""} linked to this one by requests, ` +
@@ -1800,7 +1811,14 @@
     const pop = $("rv-teampop"), t = e.target.closest && e.target.closest("#rv-team [data-tnode], #rv-team [data-tedge]");
     if (t && teamView && !e.target.closest("a")) {
       const n = t.dataset.tnode !== undefined ? teamView.nodes.find(x => x.path === t.dataset.tnode) : null;
-      return teamPop(n ? nodeHtml(n) : edgeHtml(teamView.edges[+t.dataset.tedge]), e);
+      const edge = !n && teamView.edges[+t.dataset.tedge], me = teamView.nodes[0].path;   // hops 0
+      // P1: an edge of this page's agent opens the pop-up its chip opened (Edit, Deliver now, Send again…)
+      if (edge && (edge.a === me || edge.b === me) && noteList.some(x => isReq(x) && other(x) === (edge.a === me ? edge.b : edge.a))) {
+        pop.style.display = "none";
+        const at = {getBoundingClientRect: () => ({left: e.clientX, bottom: e.clientY})};
+        return showPair(edge.a === me ? edge.b : edge.a, at);
+      }
+      return teamPop(n ? nodeHtml(n) : edgeHtml(edge), e);
     }
     if (pop.style.display === "block" && !pop.contains(e.target)) pop.style.display = "none";
   });
@@ -1866,7 +1884,8 @@
     const a = e.target.closest(".rv-rlink");
     if (!a) return;
     e.preventDefault();
-    const chip = document.querySelector(`#rv-requests [data-pair="${CSS.escape(a.dataset.rpair)}"]`);
+    const chip = document.querySelector(`#rv-requests [data-pair="${CSS.escape(a.dataset.rpair)}"]`) ||   // on a manager: the agent's node (P1)
+      document.querySelector(`#rv-team [data-tnode="${CSS.escape(a.dataset.rpair)}"]`);
     if (!chip) return a.classList.add("rv-broken"), a.title = "This request is gone";
     go(chip);
     setTimeout(() => showPair(a.dataset.rpair, chip, a.dataset.rid), 400);
