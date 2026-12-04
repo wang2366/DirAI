@@ -37,5 +37,4 @@ for line in sys.stdin:
              "permission_denials": [{"tool_name": "Read", "tool_input": {"file_path": "/etc/hosts"}}]})
     else:
         edit("<dt>Xpdated</dt>", "<dt>Updated</dt>")
-        say({"type": "result", "result": "fixed card", "session_id": "sess1", "total_cost_usd": 0.7,
-             "usage": {"input_tokens": 3, "output_tokens": 5, "server_tool_use": {"web_search_requests": 0}}})
+        say({"type": "result", "result": "fixed card", "session_id": "sess1", "total_cost_usd": 0.7})

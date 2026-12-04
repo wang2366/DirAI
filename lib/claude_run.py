@@ -164,6 +164,38 @@ class Login:
 
 
 _ctx_cache = {}
+TOKEN_KEYS = ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens", "output_tokens")
+
+
+def run_tokens(session_id, offset=0):
+    """Tokens of the API requests a run made, from its part of the session's transcript (from byte
+    offset, the file's size when the run started): {TOKEN_KEYS: n}, or {} if none. A message split
+    over several lines repeats its usage, so each message id counts once."""
+    path = transcript(session_id)
+    if not path:
+        return {}
+    tok, seen = dict.fromkeys(TOKEN_KEYS, 0), set()
+    try:
+        with open(path, "rb") as f:
+            f.seek(offset)
+            for raw in f:
+                line = raw.decode("utf-8", "replace")
+                if '"usage"' not in line:
+                    continue
+                try:
+                    d = json.loads(line)
+                except ValueError:
+                    continue
+                m = d.get("message")
+                u = m.get("usage") if d.get("type") == "assistant" and isinstance(m, dict) else None
+                if not isinstance(u, dict) or m.get("id") in seen:
+                    continue
+                seen.add(m.get("id"))
+                for k in TOKEN_KEYS:
+                    tok[k] += u.get(k) or 0
+    except OSError:
+        return {}
+    return tok if any(tok.values()) else {}
 
 
 def context_tokens(session_id):

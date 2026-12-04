@@ -45,7 +45,7 @@ import page_undo
 import slurm
 import svg_inline
 from claude_run import (Login, LiveRun, RunCancelled, auth_error, context_tokens, job_ids, limit_reset,
-                        signal_group, stop_process, submitted_jobs, transcript)
+                        run_tokens, signal_group, stop_process, submitted_jobs, transcript)
 from remotes import machine_name
 from dirai_config import load_json
 from agent_permissions import (ALWAYS_DENY, DEFAULT_ALLOW, SCRIPT_HINT, always_denied, covered, denial_rules,
@@ -2145,6 +2145,10 @@ class Agents:
             else:
                 entry, card_note, denials, session = self._attempt(agent, sent, model, grants, session, agent_dir,
                                                                    snap, colls, modes, local)
+                if entry["role"] == "claude":   # this answer's tokens: its part of the transcript (the whole file if new)
+                    tok = run_tokens(session, offset if path and transcript(session) == path else 0)
+                    if tok:
+                        entry["tokens"] = tok
             login = entry.pop("auth", False)
             submitted = entry.pop("jobs", None)
             if engine == "codex":
@@ -2155,7 +2159,7 @@ class Agents:
             replied = entry["role"] == "claude" and not held    # not cancelled, failed, timed out or cut off
             if is_compact(prompt) and entry["role"] == "claude" and not held:
                 after = context_tokens(session)
-                kept = {k: entry[k] for k in ("cost", "session") if k in entry}   # the compact's cost isn't the next answer's
+                kept = {k: entry[k] for k in ("cost", "session", "tokens") if k in entry}   # not the next answer's
                 entry = dict(system_entry("Conversation compacted: %s -> %s tokens." % (
                     kilo(before), kilo(after)) if after != before else "Compact finished: " + entry["text"]), **kept)
             if not held:    # the run changed index.html or a diagram: highlight against the copies from before it
@@ -2362,8 +2366,6 @@ class Agents:
             if out.get("total_cost_usd") is not None and model not in NON_CLAUDE:
                 entry["cost"] = round(out["total_cost_usd"], 3)     # the session's running total
                 entry["session"] = out.get("session_id") or session  # so panel.js can tell each answer's own cost
-                if isinstance(out.get("usage"), dict):     # kept, not shown yet: per answer or per session?
-                    entry["usage"] = {k: v for k, v in out["usage"].items() if isinstance(v, int)}
             return entry, card_note, out.get("permission_denials", []), out.get("session_id") or session
         except RunCancelled:
             return system_entry("Cancelled by the owner."), None, [], session

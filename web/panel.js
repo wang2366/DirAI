@@ -50,8 +50,12 @@
   .rv-row button.primary{background:#0b63ce;color:#fff;border-color:#0b63ce}
   button:disabled{opacity:.5;cursor:default}
   #rv-ctx{font-size:12px;color:#777;white-space:nowrap;cursor:pointer}
-  #rv-costbox{display:none;margin:0 0 6px;padding:6px 8px;border-radius:6px;background:#f4f4f2;font:12px/1.5 monospace;white-space:pre}
-  #rv-costbox.open{display:block}
+  #rv-costbox{display:none;margin:0 0 6px;padding:6px 8px;border-radius:6px;background:#f4f4f2;font-size:12px}
+  #rv-costbox.open{display:block} .rv-cbline{font-family:monospace;white-space:pre}
+  .rv-hist{display:flex;align-items:flex-end;gap:3px;margin-top:6px;height:72px}
+  .rv-hbin{display:flex;flex-direction:column;align-items:center;justify-content:flex-end;height:100%;min-width:34px;padding:0;border:0;background:none;font-size:10px;color:#555;cursor:pointer}
+  .rv-hbin i{display:block;width:22px;background:#2a78d6;border-radius:3px 3px 0 0} .rv-hbin:disabled{cursor:default}
+  .rv-msg.rv-flash{outline:2px solid #2a78d6;outline-offset:2px}
   #rv-sedit{display:none;margin-top:6px;padding:8px;border-radius:6px;background:#f3f3f3;font-size:12.5px}
   .rv-srow{display:flex;align-items:center;gap:6px;margin-bottom:6px;flex-wrap:wrap}
   .rv-srow>b{font-weight:normal;width:58px}
@@ -302,7 +306,7 @@
       const opened = [...box.querySelectorAll(".rv-sel")].map(d => d.open);   // keep expanded quotes expanded
       const costs = answerCosts(st.thread).each;
       box.innerHTML = (st.thread.map((m, i) => m.role === "ask" ? askHtml(m) :
-        `<div class="rv-msg rv-${m.role}"><div class="rv-meta">${m.from ? "from " + m.from.split(", ").map(f => agentLink(f, true)).join(", ") + ", sent by you" : m.role}${m.scheduled ? " (scheduled" + (/^(hour|day|week)$/.test(m.scheduled) ? ", every " : ": ") + m.scheduled + ")" : ""}${m.later ? " (sent later, held for " + m.later + ")" : ""}${m.model ? " (" + m.model + ")" : ""} · ${m.time}${m.cost != null ? ` · <span title="session total $${m.cost}">$${money(costs[i])}</span>` : ""}</div>${m.selection ? selHtml(m.selection) : ""}${m.notes ? notesHtml(m.notes) : ""}${m.notes_result ? notesResultHtml(m.notes_result) : ""}${m.requests ? requestLinksHtml(m.requests) : ""}${m.role === "claude" ? replyHtml(m) : m.from && m.text ? answersHtml(m.text, m.answers) : esc(m.text)}</div>`
+        `<div class="rv-msg rv-${m.role}" data-i="${i}"><div class="rv-meta">${m.from ? "from " + m.from.split(", ").map(f => agentLink(f, true)).join(", ") + ", sent by you" : m.role}${m.scheduled ? " (scheduled" + (/^(hour|day|week)$/.test(m.scheduled) ? ", every " : ": ") + m.scheduled + ")" : ""}${m.later ? " (sent later, held for " + m.later + ")" : ""}${m.model ? " (" + m.model + ")" : ""} · ${m.time}${answerTokens(m) != null ? ` · <span title="${tokTitle(m.tokens)}">${kTok(answerTokens(m))} tokens</span>` : m.cost != null ? ` · <span title="session total $${m.cost}">$${money(costs[i])}</span>` : ""}</div>${m.selection ? selHtml(m.selection) : ""}${m.notes ? notesHtml(m.notes) : ""}${m.notes_result ? notesResultHtml(m.notes_result) : ""}${m.requests ? requestLinksHtml(m.requests) : ""}${m.role === "claude" ? replyHtml(m) : m.from && m.text ? answersHtml(m.text, m.answers) : esc(m.text)}</div>`
       ).join("") || (inbox.length ? "" : '<div class="rv-meta">No comments yet.</div>')) + inboxHtml(inbox, busy);
       box.querySelectorAll(".rv-sel").forEach((d, i) => d.open = !!opened[i]);
       markBroken(box);
@@ -345,10 +349,10 @@
     $("rv-cancel").style.display = busy || watching ? "" : "none";
     document.querySelectorAll(".rv-undo").forEach(b => b.disabled = busy);
     const ctx = st.context, level = ctx == null ? "" : ctx >= st.context_high ? "high" : ctx >= st.context_warn ? "warn" : "";
-    const cb = costBoxText(st.thread, ctx);
-    $("rv-ctx").textContent = ctx == null ? (cb ? "cost" : "") : "context " + Math.round(ctx / 1000) + "K";
-    $("rv-costbox").textContent = cb;
-    if (!cb) $("rv-costbox").classList.remove("open");
+    const cb = costBoxHtml(st.thread), cbox = $("rv-costbox");
+    $("rv-ctx").textContent = ctx == null ? (cb ? "tokens" : "") : "context " + Math.round(ctx / 1000) + "K";
+    if (cbox.dataset.key !== cb) cbox.innerHTML = cb, cbox.dataset.key = cb;   // unchanged: a bar's click position stays
+    if (!cb) cbox.classList.remove("open");
     $("rv-ctx").className = level;
     $("rv-ctxnote").style.display = level && !busy ? "block" : "none";
     if (level) $("rv-ctxsum").textContent = `Long conversation (${Math.round(ctx / 1000)}K tokens): ` + (st.auto_compact ? `auto compact at ${st.auto_compact / 1000}K, or New chat` : "Compact now (Auto compact menu) or New chat"),
@@ -506,17 +510,52 @@
     return {each, start};
   }
   function money(c) { return c < 0.1 ? c.toFixed(3) : c.toFixed(2); }
-  // the box under "context NK": this session's cost; compacts (system entries) count in the total only
-  function costBoxText(thread, ctx) {
-    const {each, start} = answerCosts(thread);
-    if (start < 0) return "";
-    const ans = [], comp = [];
-    thread.forEach((m, i) => { if (i >= start && each[i] != null) (m.role === "claude" ? ans : comp).push(each[i]); });
-    const sum = a => a.reduce((x, y) => x + y, 0), last = thread.filter(m => m.cost != null).pop();
-    return (ctx != null ? `context now     ${Math.round(ctx / 1000)}K tokens\n` : "") +
-      `session total   $${money(last.cost)}\n` +
-      (ans.length ? `per answer      $${money(sum(ans) / ans.length)} avg · $${money(ans[ans.length - 1])} last (${ans.length} answer${ans.length > 1 ? "s" : ""} shown)` : "") +
-      (comp.length ? `\ncompacts        ${comp.length} · $${money(sum(comp))} (in the total, not the average)` : "");
+  // an answer's tokens: Claude's from its part of the session transcript (agents.py, run_tokens), every
+  // request counted (input + cache write + cache read + output); Codex's from its run (cached input is in input)
+  function answerTokens(m) {
+    const t = m.tokens;
+    if (!t) return null;
+    return m.engine === "codex" ? (t.input_tokens || 0) + (t.output_tokens || 0) : (t.input_tokens || 0) +
+      (t.cache_creation_input_tokens || 0) + (t.cache_read_input_tokens || 0) + (t.output_tokens || 0);
+  }
+  function kTok(n) { return n < 1000 ? String(n) : n < 1e6 ? (n / 1000).toFixed(n < 1e4 ? 1 : 0) + "K" : (n / 1e6).toFixed(1) + "M"; }
+  function tokTitle(t) {
+    return [["input", "input_tokens"], ["cached input", "cached_input_tokens"], ["cache write", "cache_creation_input_tokens"],
+      ["cache read", "cache_read_input_tokens"], ["output", "output_tokens"]].filter(([, k]) => t[k] != null)
+      .map(([l, k]) => l + " " + kTok(t[k])).join(" · ");
+  }
+  // the box under "context NK": this session's answers in tokens (before 2026-12-04 none carry tokens:
+  // their cost instead), and a histogram of tokens per answer; a bar's click jumps to its largest answer,
+  // the next click to the next one
+  const HIST_EDGES = [1e4, 2e4, 5e4, 1e5, 2e5, 5e5, 1e6, 2e6, 5e6];
+  function costBoxHtml(thread) {
+    const {each, start} = answerCosts(thread), ans = [], cost = [];
+    thread.forEach((m, i) => {
+      if (m.role !== "claude" || i < start) return;
+      const t = answerTokens(m);
+      if (t != null) ans.push([i, t]);
+      if (each[i] != null) cost.push(each[i]);
+    });
+    const s = a => a.length === 1 ? "" : "s";
+    if (!ans.length) return cost.length ? `<div class="rv-cbline">per answer      $${money(cost.reduce((x, y) => x + y, 0) / cost.length)} avg · ` +
+      `$${money(cost[cost.length - 1])} last (${cost.length} answer${s(cost)} shown; tokens from the next answer on)</div>` : "";
+    const avg = ans.reduce((x, a) => x + a[1], 0) / ans.length;
+    const bins = HIST_EDGES.concat(Infinity).map(() => []);
+    ans.forEach(([i, t]) => bins[HIST_EDGES.concat(Infinity).findIndex(e => t < e)].push([i, t]));
+    const used = bins.map((b, j) => b.length ? j : -1).filter(j => j >= 0), most = Math.max(...bins.map(b => b.length));
+    const label = j => j === 0 ? "&lt;" + kTok(HIST_EDGES[0]) : kTok(HIST_EDGES[j - 1]) + (j === HIST_EDGES.length ? "+" : "");
+    const range = j => j === 0 ? "under " + kTok(HIST_EDGES[0]) : j === HIST_EDGES.length ? kTok(HIST_EDGES[j - 1]) + " or more" :
+      kTok(HIST_EDGES[j - 1]) + "–" + kTok(HIST_EDGES[j]);
+    let bars = "";
+    for (let j = used[0]; j <= used[used.length - 1]; j++) {
+      const b = bins[j].sort((x, y) => y[1] - x[1]);
+      bars += `<button class="rv-hbin" data-is="${b.map(x => x[0]).join(",")}"${b.length ? "" : " disabled"} title="` +
+        `${range(j)} tokens: ${b.length} answer${s(b)}` +
+        `${b.length ? "; click: the largest (" + kTok(b[0][1]) + "), again: the next" : ""}">` +
+        `<span>${b.length || ""}</span><i style="height:${Math.round(44 * b.length / most)}px"></i><small>${label(j)}</small></button>`;
+    }
+    return `<div class="rv-cbline">per answer      ${kTok(avg)} avg · ${kTok(ans[ans.length - 1][1])} last (${ans.length} answer${s(ans)} shown)</div>` +
+      `<div class="rv-hist">${bars}</div>`;
   }
   // messages waiting for the run to end: edit or remove each until it goes; after a run that ended
   // without a reply (cancelled, failed, server restart) they stay, with Send now
@@ -768,7 +807,18 @@
   $("rv-status").onclick = () => {
     if ($("rv-status").classList.contains("tog")) post("status", {status: state.status === "unread" ? "read" : "unread"});
   };
-  $("rv-ctx").onclick = () => $("rv-costbox").textContent && $("rv-costbox").classList.toggle("open");
+  $("rv-ctx").onclick = () => $("rv-costbox").innerHTML && $("rv-costbox").classList.toggle("open");
+  $("rv-costbox").onclick = e => {    // a histogram bar: jump to its answers, largest first, one per click
+    const bar = e.target.closest(".rv-hbin");
+    if (!bar || bar.disabled) return;
+    const is = bar.dataset.is.split(","), k = +(bar.dataset.k || 0) % is.length;
+    bar.dataset.k = k + 1;
+    const msg = $("rv-thread").querySelector(`.rv-msg[data-i="${is[k]}"]`);
+    if (!msg) return;
+    msg.scrollIntoView({block: "start", behavior: "smooth"});
+    msg.classList.add("rv-flash");
+    setTimeout(() => msg.classList.remove("rv-flash"), 1500);
+  };
   $("rv-new").onclick = () => { scrollToEnd = true; post("newchat", {}); };
   $("rv-close").onclick = () => post("status", {status: $("rv-close").classList.contains("on") ? "read" : "closed"});
   $("rv-cancel").onclick = () => { if (confirm("Stop this agent?")) { scrollToEnd = true; post("cancel", {}); } };
