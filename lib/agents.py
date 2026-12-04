@@ -88,7 +88,7 @@ FRESH_START = fresh_prompt([], "")[:40]     # how a new session's first message 
 # "auto_compact" in dirai.json; a GenAI Studio model's is capped at AUTO_COMPACT_WINDOW of its window.
 # After a compact that didn't shrink the context it pauses (st["auto_compact_paused"]) until the
 # context is under the limit again.
-AUTO_COMPACT = 200000
+AUTO_COMPACT = 100000          # was 200K; requests over 100K carried 70% of the tokens (answer-cost, 2026-12-04)
 AUTO_COMPACT_WINDOW = 0.7
 AUTO_COMPACT_CHOICES = [0, 100000, 150000, 200000, 300000]
 # Model per agent, picked in the panel (claude --model aliases); Sonnet unless changed, to save tokens.

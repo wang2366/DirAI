@@ -502,12 +502,12 @@ class AgentsTest(unittest.TestCase):
 
     def test_auto_compact_at_the_limit(self):
         self.seed_session()
-        self.assertFalse(self.auto_compact(199000))                     # under the default 200K
+        self.assertFalse(self.auto_compact(99000))                      # under the default 100K
         self.assertEqual(self.rv.queue, [])
-        self.assertTrue(self.auto_compact(212000))
+        self.assertTrue(self.auto_compact(112000))
         self.assertEqual(self.rv.queue, [("p", agents.COMPACT_KEEP)])   # with the keep-instructions
         self.assertTrue(agents.is_compact(agents.COMPACT_KEEP))
-        self.assertIn("Auto compact (212K >= 200K).", self.texts())
+        self.assertIn("Auto compact (112K >= 100K).", self.texts())
         self.assertTrue(self.data()["p"]["auto_compacting"])
         self.assertFalse(self.auto_compact(250000))                     # busy now
 
@@ -539,7 +539,7 @@ class AgentsTest(unittest.TestCase):
         self.assertTrue(st["auto_compact_paused"])
         self.assertNotIn("auto_compacting", st)
         self.assertFalse(self.auto_compact(260000))                     # paused
-        self.assertFalse(self.auto_compact(150000))                     # under the limit: resumes
+        self.assertFalse(self.auto_compact(90000))                      # under the limit: resumes
         self.assertNotIn("auto_compact_paused", self.data()["p"])
         self.seed_session(auto_compacting=True)
         self.rv._auto_compact_done("p", 250000, 30000)                  # it shrank
