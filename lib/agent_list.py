@@ -14,10 +14,12 @@ only when its index.html changed (or is new): a normal run uses the cache and, i
 measuring, starts "agent_list.py ROOT --sizes" in the background, which measures just those
 folders, updates the cache and rewrites the list.
 
-Each row also shows the tokens used by the Claude Code sessions run in that folder (or a
-subfolder not holding an index.html of its own), read from the transcripts in ~/.claude/projects
-(input + cache writes + cache reads + output, subagents included; breakdown on hover).
-Per-transcript sums are cached in www/agent_tokens.json, keyed by file size and mtime.
+Each row also shows the tokens used in the last 5 hours (rolling) by the Claude Code sessions run
+in that folder (or a subfolder not holding an index.html of its own), read from the transcripts in
+~/.claude/projects (input + cache writes + cache reads + output, subagents included; the all-time
+total and breakdown on hover). Per-transcript sums, and the last 5 hours in 10-minute buckets, are
+cached in www/agent_tokens.json, keyed by file size and mtime: an unchanged transcript isn't re-read,
+its buckets just age out of the window.
 
 Each run prints how long each step took (find agents, size cache, measure sizes, tokens,
 write index.html).
@@ -25,6 +27,7 @@ write index.html).
 Links are relative (../<path>), so they work both when the list is opened from an
 rsync'd copy of the HTML files and when ROOT is served over HTTP.
 """
+import calendar
 import datetime
 import html
 import json
@@ -48,6 +51,8 @@ SIZES = os.path.join(ROOT, "www", "agent_sizes.json")
 SIZE_LOCK = SIZES + ".lock"
 TOKENS = os.path.join(ROOT, "www", "agent_tokens.json")
 TRANSCRIPTS = dirai_config.TRANSCRIPTS
+RECENT_S = 5 * 3600     # the Tokens column: tokens of the last 5 hours, rolling
+BUCKET_S = 600          # counted in 10-minute buckets (the list is rebuilt every 10 minutes too)
 PRUNE_DIRS = {".git", "node_modules", "__pycache__", ".claude", ".venv", "venv", "site-packages",
               ".tox", ".mypy_cache", ".pytest_cache", ".ipynb_checkpoints"}
 _EXCLUDE = dirai_config.tree_config(ROOT)["exclude"]
@@ -157,10 +162,20 @@ def measure_in_background():
                      start_new_session=True)
 
 
-def transcript_usage(path):
-    """cwd and [input, cache write, cache read, output] tokens of one transcript.
+def stamp(ts):
+    """Epoch seconds of a transcript timestamp ("2026-12-04T02:14:47.606Z", UTC), or None."""
+    try:
+        return calendar.timegm(time.strptime(ts[:19], "%Y-%m-%dT%H:%M:%S"))
+    except (TypeError, ValueError):
+        return None
+
+
+def transcript_usage(path, now=None):
+    """cwd, [input, cache write, cache read, output] tokens of one transcript, and the tokens of its
+    last RECENT_S by BUCKET_S bucket ({bucket start: tokens}, keys as strings for the JSON cache).
     A message split over several lines repeats its usage, so count each message id once."""
-    cwd, tok, seen = None, [0, 0, 0, 0], set()
+    since = (now or time.time()) - RECENT_S
+    cwd, tok, seen, recent = None, [0, 0, 0, 0], set(), {}
     with open(path, encoding="utf-8", errors="replace") as f:
         for line in f:
             if cwd and '"usage"' not in line:
@@ -175,15 +190,24 @@ def transcript_usage(path):
             if not isinstance(u, dict) or m.get("id") in seen:
                 continue
             seen.add(m.get("id"))
+            n = 0
             for i, k in enumerate(("input_tokens", "cache_creation_input_tokens",
                                    "cache_read_input_tokens", "output_tokens")):
                 tok[i] += u.get(k) or 0
-    return cwd, tok
+                n += u.get(k) or 0
+            t = stamp(d.get("timestamp"))
+            if t is not None and t >= since:
+                b = str(int(t // BUCKET_S * BUCKET_S))
+                recent[b] = recent.get(b, 0) + n
+    return cwd, tok, recent
 
 
-def session_tokens(agents, stats=None):
-    """{agent dir: {"tok": [in, cache write, cache read, out], "sessions": n}}. A transcript goes
-    to the deepest agent folder holding its cwd; subagent transcripts add tokens, not sessions."""
+def session_tokens(agents, stats=None, now=None):
+    """{agent dir: {"tok": [in, cache write, cache read, out], "sessions": n, "recent": tokens of the
+    last RECENT_S}}. A transcript goes to the deepest agent folder holding its cwd; subagent
+    transcripts add tokens, not sessions."""
+    now = now or time.time()
+    since = now - RECENT_S
     cache = dirai_config.load_json(TOKENS, {})
     new = {}
     for dirpath, dirnames, filenames in os.walk(TRANSCRIPTS):
@@ -199,14 +223,17 @@ def session_tokens(agents, stats=None):
             c = cache.get(path)
             if stats is not None:
                 stats["files"] = stats.get("files", 0) + 1
-            if not c or c["key"] != key:
+            if not c or c["key"] != key or "recent" not in c:   # "recent": caches from before 2026-12
                 if stats is not None:
                     stats["read"] = stats.get("read", 0) + 1
                 try:
-                    cwd, tok = transcript_usage(path)
+                    cwd, tok, recent = transcript_usage(path, now)
                 except OSError:
                     continue
-                c = {"key": key, "cwd": cwd, "tok": tok, "sub": "subagents" in dirpath.split(os.sep)}
+                c = {"key": key, "cwd": cwd, "tok": tok, "recent": recent,
+                     "sub": "subagents" in dirpath.split(os.sep)}
+            else:   # unchanged: its buckets only age, so drop those out of the window
+                c = dict(c, recent={b: n for b, n in c["recent"].items() if int(b) + BUCKET_S > since})
             new[path] = c
     try:
         dirai_config.save_json(TOKENS, new)
@@ -227,9 +254,10 @@ def session_tokens(agents, stats=None):
             rel = os.path.dirname(rel)
         if rel not in dirs:
             continue
-        o = out.setdefault(rel, {"tok": [0, 0, 0, 0], "sessions": 0})
+        o = out.setdefault(rel, {"tok": [0, 0, 0, 0], "sessions": 0, "recent": 0})
         o["tok"] = [a + b for a, b in zip(o["tok"], c["tok"])]
         o["sessions"] += 0 if c["sub"] else 1
+        o["recent"] += sum(n for b, n in c["recent"].items() if int(b) + BUCKET_S > since)
     return out
 
 
@@ -263,9 +291,10 @@ def render(agents, cache, tokens):
             size = '<td class="num" data-v="-1" title="being measured">&hellip;</td>'
         t = tokens.get(p["dir"])
         if t:
-            tok = '<td class="num" data-v="%d" title="%d session%s&#10;input %s&#10;cache write %s&#10;cache read %s&#10;output %s">%s</td>' % (
-                sum(t["tok"]), t["sessions"], "" if t["sessions"] == 1 else "s",
-                *(human_count(x) for x in t["tok"]), human_count(sum(t["tok"])))
+            tok = '<td class="num" data-v="%d" title="last 5 hours: %s&#10;all time: %s in %d session%s&#10;input %s&#10;cache write %s&#10;cache read %s&#10;output %s">%s</td>' % (
+                t["recent"], human_count(t["recent"]), human_count(sum(t["tok"])), t["sessions"],
+                "" if t["sessions"] == 1 else "s", *(human_count(x) for x in t["tok"]),
+                human_count(t["recent"]) if t["recent"] else "")
         else:
             tok = '<td class="num" data-v="0"></td>'
         rows.append('<tr><td data-v="%s"><a href="%s">%s</a>%s</td><td class="num" data-v="%d">%s</td>%s%s</tr>'
@@ -314,7 +343,7 @@ TEMPLATE = """<!doctype html>
 <table>
 <thead><tr><th data-col="0">Agent</th><th data-col="1">Modified</th>
   <th data-col="2" title="everything under the agent's folder; re-measured when its index.html changes">Folder size</th>
-  <th data-col="3" title="tokens of the Claude Code sessions run in this folder (input + cache write + cache read + output); hover a cell for the breakdown">Tokens</th></tr></thead>
+  <th data-col="3" title="tokens of the Claude Code sessions run in this folder in the last 5 hours, rolling (input + cache write + cache read + output); hover a cell for the all-time total and the breakdown">Tokens (5 h)</th></tr></thead>
 <tbody id="rows">
 {rows}
 </tbody>

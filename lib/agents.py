@@ -2155,8 +2155,9 @@ class Agents:
             replied = entry["role"] == "claude" and not held    # not cancelled, failed, timed out or cut off
             if is_compact(prompt) and entry["role"] == "claude" and not held:
                 after = context_tokens(session)
-                entry = system_entry("Conversation compacted: %s -> %s tokens." % (
-                    kilo(before), kilo(after)) if after != before else "Compact finished: " + entry["text"])
+                kept = {k: entry[k] for k in ("cost", "session") if k in entry}   # the compact's cost isn't the next answer's
+                entry = dict(system_entry("Conversation compacted: %s -> %s tokens." % (
+                    kilo(before), kilo(after)) if after != before else "Compact finished: " + entry["text"]), **kept)
             if not held:    # the run changed index.html or a diagram: highlight against the copies from before it
                 try:
                     with open(snap, "rb") as a, open(index, "rb") as b:
@@ -2359,7 +2360,10 @@ class Agents:
                 card_note = system_entry("The summary card needed fixing; " + (
                     "the agent fixed it." if not left else "it still has problems: " + "; ".join(left) + "."))
             if out.get("total_cost_usd") is not None and model not in NON_CLAUDE:
-                entry["cost"] = round(out["total_cost_usd"], 3)
+                entry["cost"] = round(out["total_cost_usd"], 3)     # the session's running total
+                entry["session"] = out.get("session_id") or session  # so panel.js can tell each answer's own cost
+                if isinstance(out.get("usage"), dict):     # kept, not shown yet: per answer or per session?
+                    entry["usage"] = {k: v for k, v in out["usage"].items() if isinstance(v, int)}
             return entry, card_note, out.get("permission_denials", []), out.get("session_id") or session
         except RunCancelled:
             return system_entry("Cancelled by the owner."), None, [], session

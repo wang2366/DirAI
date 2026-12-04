@@ -49,7 +49,9 @@
   @media (hover:hover) and (pointer:fine){#rv-save{display:none}}   /* Enter sends; touch screens keep the button */
   .rv-row button.primary{background:#0b63ce;color:#fff;border-color:#0b63ce}
   button:disabled{opacity:.5;cursor:default}
-  #rv-ctx{font-size:12px;color:#777;white-space:nowrap}
+  #rv-ctx{font-size:12px;color:#777;white-space:nowrap;cursor:pointer}
+  #rv-costbox{display:none;margin:0 0 6px;padding:6px 8px;border-radius:6px;background:#f4f4f2;font:12px/1.5 monospace;white-space:pre}
+  #rv-costbox.open{display:block}
   #rv-sedit{display:none;margin-top:6px;padding:8px;border-radius:6px;background:#f3f3f3;font-size:12.5px}
   .rv-srow{display:flex;align-items:center;gap:6px;margin-bottom:6px;flex-wrap:wrap}
   .rv-srow>b{font-weight:normal;width:58px}
@@ -201,8 +203,9 @@
   <button id="rv-btn">Chat</button><button id="rv-ask">Ask the agent about this</button><button id="rv-addnote" title="Leave a note on this text; send your notes together later (Chat: Sticky notes)">+ Sticky note</button><div id="rv-notepop"></div>
   <div id="rv-toast"><span id="rv-toastmsg"></span><button id="rv-toastgo"></button><button id="rv-toastx" class="x" title="Close">&times;</button></div>
   <div id="rv-panel">
-    <div id="rv-head"><b>Chat</b><span id="rv-ctx" title="tokens in this session's context, resent with every message"></span><select id="rv-model" title="Model for this agent's next messages (Sonnet uses fewer of your Claude limits than Opus; the local gpt-oss and GenAI Studio models use none, but are weaker)"></select><select id="rv-autocompact" title="Auto compact: when a run ends with the context at this size or more, the agent compacts the conversation by itself"></select><span id="rv-status" class="rv-pill rv-none">none</span>
+    <div id="rv-head"><b>Chat</b><span id="rv-ctx" title="tokens in this session's context, resent with every message; click: cost per answer"></span><select id="rv-model" title="Model for this agent's next messages (Sonnet uses fewer of your Claude limits than Opus; the local gpt-oss and GenAI Studio models use none, but are weaker)"></select><select id="rv-autocompact" title="Auto compact: when a run ends with the context at this size or more, the agent compacts the conversation by itself"></select><span id="rv-status" class="rv-pill rv-none">none</span>
       <button id="rv-x" style="border:0;background:none;font-size:18px;cursor:pointer">&times;</button></div>
+    <div id="rv-costbox"></div>
     <div id="rv-thread"></div>
     <div id="rv-denials"><b>Claude was blocked from:</b><ul id="rv-dlist"></ul>
       <div class="rv-row"><button id="rv-once" title="For the retry this starts only">Allow once</button><button id="rv-always" title="For every later run of this agent, and of the agents that list it as a colleague">Always allow</button><button id="rv-dismiss" title="Clear this list without granting anything (the agent list stops saying needs you)">Dismiss</button></div></div>
@@ -297,8 +300,9 @@
     if (threadKey !== shownThread) {
       const box = $("rv-thread"), top = box.scrollTop, wasAtEnd = atEnd(box);
       const opened = [...box.querySelectorAll(".rv-sel")].map(d => d.open);   // keep expanded quotes expanded
-      box.innerHTML = (st.thread.map(m => m.role === "ask" ? askHtml(m) :
-        `<div class="rv-msg rv-${m.role}"><div class="rv-meta">${m.from ? "from " + m.from.split(", ").map(f => agentLink(f, true)).join(", ") + ", sent by you" : m.role}${m.scheduled ? " (scheduled" + (/^(hour|day|week)$/.test(m.scheduled) ? ", every " : ": ") + m.scheduled + ")" : ""}${m.later ? " (sent later, held for " + m.later + ")" : ""}${m.model ? " (" + m.model + ")" : ""} · ${m.time}${m.cost != null ? " · $" + m.cost : ""}</div>${m.selection ? selHtml(m.selection) : ""}${m.notes ? notesHtml(m.notes) : ""}${m.notes_result ? notesResultHtml(m.notes_result) : ""}${m.requests ? requestLinksHtml(m.requests) : ""}${m.role === "claude" ? replyHtml(m) : m.from && m.text ? answersHtml(m.text, m.answers) : esc(m.text)}</div>`
+      const costs = answerCosts(st.thread).each;
+      box.innerHTML = (st.thread.map((m, i) => m.role === "ask" ? askHtml(m) :
+        `<div class="rv-msg rv-${m.role}"><div class="rv-meta">${m.from ? "from " + m.from.split(", ").map(f => agentLink(f, true)).join(", ") + ", sent by you" : m.role}${m.scheduled ? " (scheduled" + (/^(hour|day|week)$/.test(m.scheduled) ? ", every " : ": ") + m.scheduled + ")" : ""}${m.later ? " (sent later, held for " + m.later + ")" : ""}${m.model ? " (" + m.model + ")" : ""} · ${m.time}${m.cost != null ? ` · <span title="session total $${m.cost}">$${money(costs[i])}</span>` : ""}</div>${m.selection ? selHtml(m.selection) : ""}${m.notes ? notesHtml(m.notes) : ""}${m.notes_result ? notesResultHtml(m.notes_result) : ""}${m.requests ? requestLinksHtml(m.requests) : ""}${m.role === "claude" ? replyHtml(m) : m.from && m.text ? answersHtml(m.text, m.answers) : esc(m.text)}</div>`
       ).join("") || (inbox.length ? "" : '<div class="rv-meta">No comments yet.</div>')) + inboxHtml(inbox, busy);
       box.querySelectorAll(".rv-sel").forEach((d, i) => d.open = !!opened[i]);
       markBroken(box);
@@ -341,7 +345,10 @@
     $("rv-cancel").style.display = busy || watching ? "" : "none";
     document.querySelectorAll(".rv-undo").forEach(b => b.disabled = busy);
     const ctx = st.context, level = ctx == null ? "" : ctx >= st.context_high ? "high" : ctx >= st.context_warn ? "warn" : "";
-    $("rv-ctx").textContent = ctx == null ? "" : "context " + Math.round(ctx / 1000) + "K";
+    const cb = costBoxText(st.thread, ctx);
+    $("rv-ctx").textContent = ctx == null ? (cb ? "cost" : "") : "context " + Math.round(ctx / 1000) + "K";
+    $("rv-costbox").textContent = cb;
+    if (!cb) $("rv-costbox").classList.remove("open");
     $("rv-ctx").className = level;
     $("rv-ctxnote").style.display = level && !busy ? "block" : "none";
     if (level) $("rv-ctxsum").textContent = `Long conversation (${Math.round(ctx / 1000)}K tokens): ` + (st.auto_compact ? `auto compact at ${st.auto_compact / 1000}K, or New chat` : "Compact now (Auto compact menu) or New chat"),
@@ -482,6 +489,34 @@
         : `<div class="rv-row" data-ask="${esc(m.id)}"><button data-choice="allow" class="primary">Allow</button>` +
           (always || !m.once_only ? `<button data-choice="always" title="Allow it, and keep the rule for this agent (and the agents that list it as a colleague)">Always allow</button>` : "") +
           `<button data-choice="deny" class="deny">Deny</button></div>`) + `</div>`;
+  }
+  // Claude reports the session's running total as each answer's cost (agents.py _attempt), so an answer's
+  // own cost is its total minus the previous one's in the same session. Entries from before 2026-12 carry
+  // no session: there a drop means a new session. start: index of the current session's first entry.
+  function answerCosts(thread) {
+    let prev = null, start = -1;
+    const each = thread.map((m, i) => {
+      if (m.cost == null) return null;
+      const same = prev && (m.session && prev.session ? m.session === prev.session : m.cost >= prev.cost);
+      if (!same) start = i;
+      const c = same ? Math.max(0, m.cost - prev.cost) : m.cost;
+      prev = m;
+      return c;
+    });
+    return {each, start};
+  }
+  function money(c) { return c < 0.1 ? c.toFixed(3) : c.toFixed(2); }
+  // the box under "context NK": this session's cost; compacts (system entries) count in the total only
+  function costBoxText(thread, ctx) {
+    const {each, start} = answerCosts(thread);
+    if (start < 0) return "";
+    const ans = [], comp = [];
+    thread.forEach((m, i) => { if (i >= start && each[i] != null) (m.role === "claude" ? ans : comp).push(each[i]); });
+    const sum = a => a.reduce((x, y) => x + y, 0), last = thread.filter(m => m.cost != null).pop();
+    return (ctx != null ? `context now     ${Math.round(ctx / 1000)}K tokens\n` : "") +
+      `session total   $${money(last.cost)}\n` +
+      (ans.length ? `per answer      $${money(sum(ans) / ans.length)} avg · $${money(ans[ans.length - 1])} last (${ans.length} answer${ans.length > 1 ? "s" : ""} shown)` : "") +
+      (comp.length ? `\ncompacts        ${comp.length} · $${money(sum(comp))} (in the total, not the average)` : "");
   }
   // messages waiting for the run to end: edit or remove each until it goes; after a run that ended
   // without a reply (cancelled, failed, server restart) they stay, with Send now
@@ -733,6 +768,7 @@
   $("rv-status").onclick = () => {
     if ($("rv-status").classList.contains("tog")) post("status", {status: state.status === "unread" ? "read" : "unread"});
   };
+  $("rv-ctx").onclick = () => $("rv-costbox").textContent && $("rv-costbox").classList.toggle("open");
   $("rv-new").onclick = () => { scrollToEnd = true; post("newchat", {}); };
   $("rv-close").onclick = () => post("status", {status: $("rv-close").classList.contains("on") ? "read" : "closed"});
   $("rv-cancel").onclick = () => { if (confirm("Stop this agent?")) { scrollToEnd = true; post("cancel", {}); } };

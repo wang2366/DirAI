@@ -273,6 +273,7 @@ class Server(unittest.TestCase):
         self.assertEqual(th[0]["selection"]["lines"], [1, 1])
         self.assertEqual((th[1]["answer"], th[1]["rules"]), ("withdrawn", ["Bash(rm -rf /x)"]))
         self.assertEqual((th[2]["text"], th[2]["cost"], th[2]["model"]), ("did it", 0.7, "sonnet"))
+        self.assertEqual((th[2]["session"], th[2]["usage"]), ("sess1", {"input_tokens": 3, "output_tokens": 5}))
         self.assertEqual(th[3]["text"], "The summary card needed fixing; it still has problems: "
                                         "index.html has no summary card.")
         self.assertEqual(st["session_id"], "sess1")
@@ -505,7 +506,7 @@ class AgentList(unittest.TestCase):
         out = self.build()
         self.assertIn('href="../a/index.html"', out)
         self.assertIn('href="../b/c/index.html"', out)
-        self.assertIn(">Tokens</th>", out)
+        self.assertIn(">Tokens (5 h)</th>", out)
         self.assertTrue(os.path.exists(os.path.join(self.root, "www", "agent_tokens.json")))
 
 
