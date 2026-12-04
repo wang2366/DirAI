@@ -51,8 +51,8 @@
   button:disabled{opacity:.5;cursor:default}
   #rv-ctx{font-size:12px;color:#777;white-space:nowrap;cursor:pointer}
   #rv-costbox{display:none;margin:0 0 6px;padding:6px 8px;border-radius:6px;background:#f4f4f2;font-size:12px}
-  #rv-costbox.open{display:block} .rv-cbline{font-family:monospace;white-space:pre}
-  .rv-hist{display:flex;align-items:flex-end;gap:3px;margin-top:6px;height:72px}
+  #rv-costbox.open{display:block} .rv-cbline{font-family:monospace;white-space:pre-wrap;overflow-wrap:anywhere}
+  .rv-hist{display:flex;align-items:flex-end;gap:3px;margin-top:6px;height:72px;overflow-x:auto}
   .rv-hbin{display:flex;flex-direction:column;align-items:center;justify-content:flex-end;height:100%;min-width:34px;padding:0;border:0;background:none;font-size:10px;color:#555;cursor:pointer}
   .rv-hbin i{display:block;width:22px;background:#2a78d6;border-radius:3px 3px 0 0} .rv-hbin:disabled{cursor:default}
   .rv-msg.rv-flash{outline:2px solid #2a78d6;outline-offset:2px}
@@ -538,7 +538,7 @@
     });
     const s = a => a.length === 1 ? "" : "s";
     if (!ans.length) return cost.length ? `<div class="rv-cbline">per answer      $${money(cost.reduce((x, y) => x + y, 0) / cost.length)} avg · ` +
-      `$${money(cost[cost.length - 1])} last (${cost.length} answer${s(cost)} shown; tokens from the next answer on)</div>` : "";
+      `$${money(cost[cost.length - 1])} last (${cost.length} answer${s(cost)} shown, in $: tokens start with the next answer)</div>` : "";
     const avg = ans.reduce((x, a) => x + a[1], 0) / ans.length;
     const bins = HIST_EDGES.concat(Infinity).map(() => []);
     ans.forEach(([i, t]) => bins[HIST_EDGES.concat(Infinity).findIndex(e => t < e)].push([i, t]));
