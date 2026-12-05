@@ -858,6 +858,7 @@ class Agents:
                 if st.get("job_requests"):  # with no jobs left to wait for, they go back at the next run's end
                     st["job_requests"] = {i: [] for i in st["job_requests"]}
                 st["status"] = "unread"
+                st.pop("jobs_unreported", None)     # J1: the owner stops waiting on them too
                 note(st, "Cancelled by the owner.")
                 return True
             # running (or about to start): _run sees the flag, stops the process and records it
@@ -1017,7 +1018,7 @@ class Agents:
         with self._edit(agent) as st:
             if busy(st) or not st.get("session_id"):
                 return False
-            st.pop("job_wait", None)   # the run re-checks the queue when it ends
+            self._drop_wait(st)        # the run re-checks the queue when it ends
             if why:
                 st["auto_compacting"] = True
                 note(st, why)
@@ -1117,7 +1118,7 @@ class Agents:
                                 **({"selection": raw} if raw else {}),
                                 **({"notes": note_ids, "shown_notes": shown_notes} if note_ids else {})))
                 return "queued"
-            st.pop("job_wait", None)   # the run re-checks the queue when it ends
+            self._drop_wait(st)        # the run re-checks the queue when it ends
             st["auto_runs"] = 0
             # the session of the engine that will run it (codex_engine: the machine's switch)
             skey = "codex_session" if codex_engine.engine() == "codex" else "session_id"
@@ -1417,7 +1418,7 @@ class Agents:
         with self._edit(agent) as st:
             if busy(st) or not st.get("session_id"):
                 return False
-            st.pop("job_wait", None)
+            self._drop_wait(st)
             st["auto_runs"] = 0
             if keep:
                 self._save_grants(st, keep)
@@ -2536,6 +2537,9 @@ class Agents:
             st["denials"] = denials
             st["codex_session" if engine == "codex" else "session_id"] = session
             st["status"] = "unread"
+            carry = st.pop("jobs_unreported", [])   # J1: a wait an earlier message dropped (_drop_wait)
+            if entry.get("text") != "Cancelled by the owner.":
+                ids = list(dict.fromkeys(list(ids) + carry))
             if ids and st.get("auto_runs", 0) >= MAX_AUTO:
                 note(st, "Jobs %s are still running, but the agent has already been "
                          "messaged automatically %d times in a row; not watching them. Comment "
@@ -2625,14 +2629,23 @@ class Agents:
             strays = []
         running = [jobs.base_id(j["id"]) for j in jobs.agent_jobs(agent_dir, fresh=True, slurm_jobs=sl)]
         live = {slurm.base_id(j["id"]) for j in sl} | set(running)
-        ids = [i for i in dict.fromkeys(cand) if i in live]
+        ids = list(dict.fromkeys(cand))     # J1: one that already ended is reported too (the next check, at once)
         if agent is not None:       # this run's own jobs: what a request it carried waits for
             with self.lock:
-                self.run_jobs[agent] = ids + [jobs.base_id(i) for i in strays if jobs.base_id(i) in live]
+                self.run_jobs[agent] = [i for i in ids if i in live] + [
+                    jobs.base_id(i) for i in strays if jobs.base_id(i) in live]
         for i in running:
             if i not in ids:
                 ids.append(i)
         return ids
+
+    @staticmethod
+    def _drop_wait(st):
+        """A run starts while the agent waits on jobs: the wait ends, and its jobs are kept to be waited on
+        again when that run ends (_finish), so one that ends meanwhile is still reported (J1)."""
+        wait = st.pop("job_wait", None)
+        if wait:
+            st["jobs_unreported"] = list(dict.fromkeys(st.get("jobs_unreported", []) + wait["jobs"]))
 
     def _start_job_wait(self, st, ids):
         """Keep the agent "working" until jobs ids have ended; caller holds the lock."""

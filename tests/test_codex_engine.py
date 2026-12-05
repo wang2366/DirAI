@@ -132,7 +132,9 @@ class AgentsOnCodex(unittest.TestCase):
         end = time.time() + timeout
         while time.time() < end:
             st = self.data()
-            if st["status"] == status and not self.rv.running:
+            # fake_codex submits job 4242: the run ends waiting on it (J1: even one already gone)
+            done = st["status"] == status or (status == "unread" and st.get("job_wait", {}).get("jobs") == ["4242"])
+            if done and not self.rv.running:
                 return st
             time.sleep(0.1)
         self.fail("never %s: %s" % (status, self.data()["status"]))
@@ -145,7 +147,7 @@ class AgentsOnCodex(unittest.TestCase):
         self.assertIsNone(self.rv.set_engine("codex"))
         self.assertTrue(self.rv.comment("p", "do it"))
         st = self.wait()
-        reply = st["thread"][-1]
+        reply = [e for e in st["thread"] if e["role"] != "system"][-1]     # before the "Waiting for jobs" note
         self.assertEqual((reply["text"], reply["engine"], reply["model"]), ("codex did it", "codex", "codex:gpt-test"))
         self.assertTrue(st["codex_session"].startswith("th-"))
         self.assertIsNone(st.get("session_id"))
@@ -180,7 +182,7 @@ class AgentsOnCodex(unittest.TestCase):
         # the owner switches: the held message goes to Codex now
         self.assertIsNone(self.rv.set_engine("codex"))
         st = self.wait()
-        self.assertEqual(st["thread"][-1]["text"], "codex did it")
+        self.assertEqual([e for e in st["thread"] if e["role"] != "system"][-1]["text"], "codex did it")
         # Codex refuses for its limit: the message waits for Codex's reset, in the same session
         self.rv.comment("p", "LIMIT please")
         st = self.wait("queued")

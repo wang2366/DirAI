@@ -676,6 +676,49 @@ class AgentsTest(unittest.TestCase):
         self.assertIn("Jobs finished:\nreport for 11,12", self.texts())
         self.assertIn("The jobs you were waiting on have ended:\nreport for 11,12", st["pending"])
 
+    def job_end_messages(self, queue=()):
+        """check_job_waits with jobs queue still in SLURM: how many job-done messages p has queued."""
+        with mock.patch.object(agents.jobs, "slurm_active", lambda: list(queue)), \
+                mock.patch.object(agents.jobs, "agent_jobs", lambda d, slurm_jobs=None, fresh=False: []), \
+                mock.patch.object(agents.jobs, "report", lambda ids, d: "report for " + ",".join(ids)):
+            self.rv.check_job_waits()
+        return sum("have ended:" in t for a, t in self.rv.queue if a == "p")
+
+    def end_run(self, ids):
+        self.rv._finish("p", {"role": "claude", "time": agents.now(), "text": "ok"}, None, [], "s1", ids)
+
+    def test_job_that_ended_inside_its_run_is_reported(self):
+        """J1 (_10's L15): a 13 s job ends before the run that started it does; its end still comes."""
+        with mock.patch.object(agents.jobs, "slurm_active", lambda: []), \
+                mock.patch.object(agents.jobs, "agent_jobs", lambda d, slurm_jobs=None, fresh=False: []):
+            ids = self.rv._jobs_to_wait_for(os.path.join(self.root, "p"), None, 0, submitted=["L15"])
+        self.assertEqual(ids, ["L15"])
+        self.end_run(ids)
+        self.assertEqual(self.job_end_messages(), 1)
+        self.assertIn("report for L15", str(self.data()["p"]["pending"]))
+        self.assertNotIn("job_wait", self.data()["p"])
+
+    def test_job_that_ended_while_a_message_ran_is_reported(self):
+        """J1: a message drops the wait, the job ends during its run; the run's end waits on it again."""
+        self.end_run(["12"])
+        self.assertEqual(self.job_end_messages([{"id": "12"}]), 0)                        # still running
+        self.rv.comment("p", "how is it going?")                                          # drops the wait
+        self.assertNotIn("job_wait", self.data()["p"])
+        self.assertEqual(self.data()["p"]["jobs_unreported"], ["12"])
+        with self.rv._edit("p") as st:
+            st.pop("pending", None)                                                       # the message ran
+        self.end_run([])                                                                  # 12 ended meanwhile
+        self.assertEqual(self.data()["p"]["job_wait"]["jobs"], ["12"])
+        self.assertEqual(self.job_end_messages(), 1)
+        self.assertEqual(self.job_end_messages(), 1)                                      # once, not again
+        self.assertNotIn("jobs_unreported", self.data()["p"])
+
+    def test_cancel_forgets_unreported_jobs(self):
+        self.end_run(["12"])
+        self.rv.comment("p", "stop")
+        self.rv.cancel("p")
+        self.assertNotIn("jobs_unreported", self.data()["p"])
+
     def test_check_job_waits_local_job_without_slurm(self):
         """No SLURM on the machine: a local job keeps the agent working; its end messages the agent
         with the exit code and the log's last lines."""
