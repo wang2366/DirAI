@@ -282,8 +282,16 @@
     const s = st.status;
     const asking = !!st.asking;   // a run waits for the owner's answer in the thread
     const needs = asking || st.denials.length > 0;   // or refused actions wait for a decision (#rv-denials), as in the agent list
-    $("rv-status").textContent = needs ? "needs you" : LABEL[s] || s;
-    $("rv-status").className = "rv-pill rv-" + (needs ? "asking" : s);
+    // a manager's pill follows the agents its sent requests wait on (agents._waits_on): one needs you, or one works
+    const via = st.via || {}, viaAsk = !needs && (via.asking || []).length > 0;
+    const viaWork = !needs && !viaAsk && (via.working || []).length > 0 && s !== "working" && s !== "queued";
+    const shown = needs || viaAsk ? "asking" : viaWork ? "working" : s;
+    $("rv-status").textContent = (needs || viaAsk ? "needs you" : LABEL[shown] || shown) +
+      (viaAsk ? ": " + via.asking.map(p => p.split("/").pop()).join(", ") : viaWork ? ": " + via.working.map(p => p.split("/").pop()).join(", ") +
+       (s === "unread" ? " · new reply" : "") : "");
+    $("rv-status").className = "rv-pill rv-" + shown;
+    $("rv-status").dataset.via = viaAsk ? "Its requests wait on these agents, and they need you" :
+      viaWork ? "Its requests wait on these agents, working on them" : "";   // the title, set with the read/unread switch
     $("rv-close").textContent = s === "closed" ? "TaskDone ✓" : "TaskDone";   // pressed once closed; a click then makes it read
     $("rv-close").classList.toggle("on", s === "closed");
     $("rv-btn").textContent = "Chat" + (needs ? " ❗" : s === "unread" ? " •" : s === "working" || s === "queued" ? " …" : "");
@@ -342,9 +350,10 @@
     $("rv-text").placeholder = busy ? "The agent is working: your message waits and goes when this run ends (Enter to queue)"
       : "Message this agent... (Enter to send, Shift+Enter for a new line, paste or drop files to attach)";
     $("rv-close").disabled = busy || watching;
-    const tog = !needs && (s === "unread" || s === "read") && !busy && !watching;   // the pill itself switches read / unread
+    const viaTitle = $("rv-status").dataset.via || "";   // a manager's pill shows an agent it waits on (render)
+    const tog = !needs && !viaTitle && (s === "unread" || s === "read") && !busy && !watching;   // the pill itself switches read / unread
     $("rv-status").classList.toggle("tog", tog);
-    $("rv-status").title = tog ? "click: mark read / unread" : "";
+    $("rv-status").title = tog ? "click: mark read / unread" : viaTitle;
     $("rv-new").disabled = busy || !st.session_id;   // nothing to start over from yet
     $("rv-cancel").style.display = busy || watching ? "" : "none";
     document.querySelectorAll(".rv-undo").forEach(b => b.disabled = busy);

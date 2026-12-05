@@ -589,9 +589,45 @@ class Agents:
                     "schedule": soonest(s) and time.strftime("%a %H:%M", time.localtime(soonest(s))),
                     "schedules": len(s.get("schedules", [])), "asking": bool(s.get("asking")),
                     "denied": len(s.get("denials", [])), "inbox": len(s.get("inbox", [])),
-                    "requests": s.get("drafts", 0),
+                    "requests": s.get("drafts", 0), "via": self._waits_on(p, s, data),
                     "card": len(self.card_problems(p)) if p in known else 0}
                 for p, s in data.items()}
+
+    def _waits_on(self, agent, st, data):
+        """A manager's status follows the agents its sent requests wait on (not answered yet), down the chain
+        as far as its level reaches (V1): past the first hop, only requests and drafts made for the asker
+        one step up count ("for", stamped by _finish). It names the agents the manager asked directly:
+        {"asking": [...], "working": [...]} (lists that aren't empty), or None. "asking": one of the chain
+        needs the owner (a prompt, refused actions, or a draft waiting for Send, V2); "working": one of it
+        works or is queued. Other agents: None."""
+        reach = self._reach(st)
+        if not reach:
+            return None
+        kind, seen, todo = {}, {agent}, [(agent, None, None, 0)]     # (agent, its asker, direct agent, hops)
+        while todo:
+            a, up, top, d = todo.pop(0)
+            sent = {}       # b: a request to it still waits for its answer
+            for x in sticky.load(self._adir(a)):
+                b = x.get("to")
+                if not b or (up and up not in (x.get("for") or [])):
+                    continue
+                if x.get("state") == "draft":
+                    if top:
+                        kind[top] = "asking"
+                elif x.get("state") and b not in seen and d < reach:    # sent; answered: its answer's state
+                    sent[b] = sent.get(b) or (x["state"] == "sent" and not x.get("arrived"))
+            for b, waiting in sorted(sent.items()):     # an answered request is still followed: drafts and
+                seen.add(b)                             # requests b made for it come later (b's run ends first)
+                t, s = top or b, data.get(b) or {}
+                if waiting and (s.get("asking") or s.get("denials")):
+                    kind[t] = "asking"
+                elif waiting and s.get("status") in ("working", "queued"):
+                    kind.setdefault(t, "working")
+                todo.append((b, a, t, d + 1))
+        out = {}
+        for t in sorted(kind):
+            out.setdefault(kind[t], []).append(t)
+        return out or None
 
     LIST_ROW_RE = re.compile(r'<tr><td data-v="[^"]*"><a href="\.\./([^"]*?)/?index\.html">')
 
@@ -680,6 +716,7 @@ class Agents:
             data = self._load()
             st["denials"] = self._denial_info(agent, data.get(agent) or {}, data) if st.get("denials") else []
         st["notes"] = sticky.load(os.path.join(self.root, agent))   # its sticky notes (notes.py), outside the lock
+        st["via"] = self._waits_on(agent, st, data)     # a manager's status pill follows the agents it waits on
         # its drafts' agents: who else has requests open there, shown before you send (R12, proposal 77)
         st["request_info"] = {to: sorted({y["from"] for y in sticky.load(os.path.join(self.root, to))
                                           if y.get("from") and y["from"] != agent and y.get("state") in ("open", "sent")})
@@ -2477,9 +2514,16 @@ class Agents:
             entry["notes_result"] = result
             entry["text"] = sticky.strip_reply(entry.get("text") or "", list(nums))
         # requests the run drafted (dirai_note.py ask): the reply links to them, for the owner to read and send
-        drafts = [x for x in sticky.load(os.path.join(self.root, agent)) if x.get("to") and x.get("state") == "draft"]
+        notes_now = sticky.load(os.path.join(self.root, agent))
+        drafts = [x for x in notes_now if x.get("to") and x.get("state") == "draft"]
+        carried = {r["id"] for r in result or []}       # whose drafts these are: the askers of the requests
+        askers = sorted({x["from"] for x in notes_now if x.get("from") and x["id"] in carried})    # it carried
         with self._edit(agent) as st:
             new = [x for x in drafts if x["id"] not in st.get("drafts_seen", [])]
+        for x in new:       # a manager's status counts a draft only for them (_waits_on, V2); the stamp stays
+            if "for" not in x:      # when it is sent, so a manager's walk follows only requests made for it
+                sticky.update(self._adir(agent), lambda n, i=x["id"]: n["id"] == i, **{"for": askers})
+        with self._edit(agent) as st:
             if new:
                 entry["requests"] = [{"id": x["id"], "n": x["n"], "to": x["to"]} for x in new]
             if drafts:

@@ -532,6 +532,49 @@ class TeamTest(RequestsTest):
         self.assertEqual(self.rv.team("a")["level"], "all")
         self.assertEqual(len(self.rv.team("a")["nodes"]), 4)
 
+    def test_manager_status_follows_the_agents_it_waits_on(self):
+        self.link("a", "b")
+        via = lambda: self.rv.all_status()["a"]["via"]
+        self.assertIsNone(via())                                                          # not a manager
+        self.rv.set_manager("a", True)
+        self.assertEqual(via(), {"working": ["b"]})                                       # b has it queued
+        with self.rv._edit("b") as st:
+            st["status"], st["asking"] = "working", True                                  # b asks for approval
+        self.assertEqual(via(), {"asking": ["b"]})
+        self.assertEqual(self.rv.state("a")["via"], {"asking": ["b"]})                    # the page's pill too
+        with self.rv._edit("b") as st:
+            st["status"] = "unread"
+            st.pop("asking")
+        self.assertIsNone(via())                                                          # b idle: a shows its own
+
+    def test_manager_status_follows_the_chain_made_for_it(self):
+        self.link("a", "b")
+        self.rv.set_manager("a", True, "all")
+        with self.rv._edit("b") as st:
+            st["status"], st["inbox"], st["pending"] = "unread", [], []
+        via = lambda: self.rv.all_status()["a"]["via"]
+        n = [x for x in agents.sticky.load(self.d("b")) if x.get("from") == "a"][0]["n"]
+        self.assertEqual(self.ask("b", "c", "please c").returncode, 0)                    # b's run, for a's request
+        self.rv._finish("b", {"role": "claude", "time": agents.now(), "text": "ok"}, None, [], "s1", [], nums=[n])
+        x = [x for x in self.drafts("b") if x["to"] == "c"][0]
+        self.assertEqual(x["for"], ["a"])                                                 # stamped with its asker
+        self.assertEqual(via(), {"asking": ["b"]})                                        # V2: b's draft waits for Send
+        self.assertEqual(self.rv.send_request("b", [x["id"]]), (1, []))
+        self.assertEqual(via(), {"working": ["b"]})                                       # V1: c has it queued
+        with self.rv._edit("c") as st:
+            st["status"], st["asking"] = "working", True
+        self.assertEqual(via(), {"asking": ["b"]})                                        # named by a's direct agent
+        self.rv.set_manager("a", True, 1)
+        self.assertIsNone(via())                                                          # level 1: c is out of reach
+        self.rv.set_manager("a", True, "all")
+        self.assertEqual(self.ask("b", "d", "please d").returncode, 0)                    # b's own draft (no request)
+        self.rv._finish("b", {"role": "claude", "time": agents.now(), "text": "ok"}, None, [], "s2", [])
+        self.assertEqual([x["for"] for x in self.drafts("b") if x["to"] == "d"], [[]])
+        agents.sticky.update(self.d("b"), lambda m: m.get("to") == "c", **{"for": []})
+        self.assertIsNone(via())                                                          # neither is for a
+        self.assertEqual(self.ask("a", "c", "please c").returncode, 0)
+        self.assertIsNone(via())                                                          # a's own draft: its own status
+
     def test_send_again_when_the_run_was_lost(self):
         self.link("a", "b")
         self.rv.set_manager("a", True)

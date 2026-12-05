@@ -45,13 +45,22 @@
       if (!st) { if (b) b.remove(); return; }
       if (!tr.classList.contains("rv-off")) counts[st] = (counts[st] || 0) + 1;
       if (!b) { b = document.createElement("span"); tr.querySelector("a").after(b); }
-      const asking = s.asking || s.denied;   // its run waits for an answer, or refused actions wait for a decision, in the agent's chat
-      b.className = "rv-badge rv-" + (asking ? "asking" : st); b.textContent = asking ? "needs you" : LABEL[st] || st;
+      // a manager follows the agents its sent requests wait on (agents._waits_on): one needs you, or one works
+      const via = s.via || {}, viaAsk = (via.asking || []).length > 0;
+      const viaWork = !viaAsk && !!(via.working || []).length && st !== "working" && st !== "queued";
+      const asking = s.asking || s.denied || viaAsk;   // its run waits for an answer, or refused actions wait for a decision, in the agent's chat
+      const shown = asking ? "asking" : viaWork ? "working" : st;
+      b.className = "rv-badge rv-" + shown; b.textContent = asking ? "needs you" : LABEL[shown] || shown;
+      if (viaWork && st === "unread") b.textContent += " · new reply";
       const inbox = s.inbox;   // messages waiting for its run to end
       if (inbox) b.textContent += " +" + inbox, b.title = inbox + " queued message" + (inbox === 1 ? "" : "s") + " waiting for this agent";
       else b.removeAttribute("title");
+      const base = p => p.split("/").filter(Boolean).pop();
+      const why = viaAsk ? "waits on " + via.asking.map(base).join(", ") + ", which needs you"
+        : viaWork ? "waits on " + via.working.map(base).join(", ") + ", working on its request" : "";
+      if (why) b.title = why + (b.title ? "; " + b.title : "");
       // unread / read badges of this server's rows switch on a click (a remote tree's status can't be set through Machines)
-      const tog = !asking && !tr.dataset.tree && (st === "unread" || st === "read");
+      const tog = !asking && !viaWork && !tr.dataset.tree && (st === "unread" || st === "read");
       b.classList.toggle("rv-tog", tog);
       if (tog && !b.title) b.title = "click: mark read / unread";
       if (s.denied && !s.asking) b.title = s.denied + " refused action" + (s.denied === 1 ? "" : "s") + " to review" + (b.title ? "; " + b.title : "");
