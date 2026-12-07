@@ -295,7 +295,7 @@
     $("rv-close").textContent = s === "closed" ? "TaskDone ✓" : "TaskDone";   // pressed once closed; a click then makes it read
     $("rv-close").classList.toggle("on", s === "closed");
     $("rv-btn").textContent = "Chat" + (needs ? " ❗" : s === "unread" ? " •" : s === "working" || s === "queued" ? " …" : "");
-    diraiTabAlert(needs ? "needs" : s === "unread" ? "unread" : "");   // a red / blue dot as the tab's icon (tab_alert.js)
+    diraiTabAlert(shown === "asking" ? "needs" : shown);   // the tab's icon: a dot in the pill's colour (tab_alert.js)
     if (asking && !render.asking) scrollToEnd = true;   // bring a new prompt into view
     // a run ended (a new reply, also before any SLURM jobs it left are done): files.js reloads the folder
     const last = (st.thread.filter(m => m.role === "claude").pop() || {}).time || "";
