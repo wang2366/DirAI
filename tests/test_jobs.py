@@ -37,6 +37,23 @@ class JobIds(unittest.TestCase):
         self.assertEqual([jobs.kind(i) for i in ("123", "L4", FC1)], ["slurm", "local", "modal"])
         self.assertEqual(jobs.base_id("12_[3-4]"), "12")
 
+    def test_only_command_output_names_jobs(self):
+        """The loop of 2026-12-08: an automatic "Jobs finished: fc-..." message (the next run's prompt), the
+        agent's reply quoting the id, and a file it read must not start a new wait; a command's output does."""
+        def line(role, content):
+            return json.dumps({"type": role, "message": {"role": role, "content": content}})
+        text = "\n".join([
+            line("user", "(Automatic message) Jobs finished:\n%s  (no record)" % FC1),
+            line("assistant", [{"type": "text", "text": "That %s is not mine." % FC1},
+                               {"type": "tool_use", "id": "t1", "name": "Bash", "input": {"command": "sbatch x"}},
+                               {"type": "tool_use", "id": "t2", "name": "Read", "input": {"file_path": "log"}}]),
+            line("user", [{"type": "tool_result", "tool_use_id": "t1", "content": "Submitted batch job 77"},
+                          {"type": "tool_result", "tool_use_id": "t2", "content": "old call %s" % FC2}]),
+            line("assistant", [{"type": "tool_use", "id": "t3", "name": "Bash", "input": {"command": "spawn"}}]),
+            line("user", [{"type": "tool_result", "tool_use_id": "t3",
+                           "content": [{"type": "text", "text": '{"spawned": "%s"}' % FC2}]}])])
+        self.assertEqual(claude_run.job_ids(claude_run.command_output(text)), ["77", FC2])
+
 
 @unittest.skipUnless(os.path.isdir("/proc"), "needs /proc")
 class LocalJobs(unittest.TestCase):

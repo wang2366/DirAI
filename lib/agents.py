@@ -2541,7 +2541,7 @@ class Agents:
             if entry.get("text") != "Cancelled by the owner.":
                 ids = list(dict.fromkeys(list(ids) + carry))
             if ids and st.get("auto_runs", 0) >= MAX_AUTO:
-                note(st, "Jobs %s are still running, but the agent has already been "
+                note(st, "Jobs %s are still running or not yet reported, but the agent has already been "
                          "messaged automatically %d times in a row; not watching them. Comment "
                          "to continue." % (", ".join(ids), MAX_AUTO))
             elif ids:
@@ -2619,7 +2619,10 @@ class Agents:
         if sl is None:
             return []
         cand = submitted_jobs(session, offset) if submitted is None else submitted
-        jobs.register_modal(agent_dir, [i for i in cand if jobs.kind(i) == "modal"])
+        # A Modal call id is only an id in some output (a printed event log names old calls too), not a
+        # "Submitted ..." line: wait on it only if Modal says it is running now, never on an ended one.
+        modal = jobs.register_modal(agent_dir, [i for i in cand if jobs.kind(i) == "modal"])
+        cand = [i for i in cand if jobs.kind(i) != "modal" or i in modal]
         if since is not None:
             with self.lock:
                 mine = tuple(self.run_pids.get(agent, ()))
