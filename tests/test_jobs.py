@@ -55,6 +55,36 @@ class JobIds(unittest.TestCase):
         self.assertEqual(claude_run.job_ids(claude_run.command_output(text)), ["77", FC2])
 
 
+class BgGuard(unittest.TestCase):
+    """scripts/bg_guard.py, the PreToolUse hook of every Claude run: no background work but tracked jobs."""
+    GUARD = os.path.join(util.TOOL, "scripts", "bg_guard.py")
+
+    def hook(self, command, **extra):
+        inp = dict(command=command, **extra)
+        out = subprocess.run([sys.executable, self.GUARD], input=json.dumps({"tool_name": "Bash", "tool_input": inp}),
+                             stdout=subprocess.PIPE, universal_newlines=True, timeout=20).stdout
+        return json.loads(out)["hookSpecificOutput"] if out.strip() else None
+
+    def test_refuses_background_work(self):
+        for cmd in ("nohup python3 fit.py > fit.log 2>&1 &", "python3 fit.py &", "setsid python3 fit.py",
+                    "cd /a/b && nohup bash run.sh", "env X=1 nohup x", "sleep 100 & echo started",
+                    "bash -c 'sleep 100 &'", "screen -dmS fit python3 fit.py", "tmux new -d -s fit x",
+                    "(python3 fit.py)&", "python3 a.py; disown"):
+            out = self.hook(cmd)
+            self.assertIsNotNone(out, cmd)
+            self.assertEqual(out["permissionDecision"], "deny")
+            self.assertIn("dirai_job.py run", out["permissionDecisionReason"])
+        self.assertIn("bash -c 'python3 fit.py > fit.log 2>&1'",
+                      self.hook("nohup python3 fit.py > fit.log 2>&1 &")["permissionDecisionReason"])
+        self.assertIn("run_in_background", self.hook("sleep 1", run_in_background=True)["permissionDecisionReason"])
+
+    def test_lets_foreground_commands_through(self):
+        for cmd in ("python3 fit.py > log 2>&1", "a && b || c", "echo 'a & b'", "grep nohup notes.txt",
+                    "a & b & wait", "ls &> /dev/null", "cat x |& tee y", "git log --format='%h & %s'",
+                    "python3 %s run -- python3 fit.py" % dirai_job.__file__, "sbatch run.sh", "echo \"unclosed"):
+            self.assertIsNone(self.hook(cmd), cmd)
+
+
 @unittest.skipUnless(os.path.isdir("/proc"), "needs /proc")
 class LocalJobs(unittest.TestCase):
     def setUp(self):

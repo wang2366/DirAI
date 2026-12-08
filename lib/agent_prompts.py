@@ -66,7 +66,10 @@ LONG_WORK = {   # the {long_work} of SYSTEM_PROMPT, by whether this machine has 
     "local": ("long work goes in the background as a tracked job: python3 {dirai_job} run [--name NAME] "
               "[--log FILE] [--mem 2G] -- <command> (detached, survives your run, prints \"Submitted local job L<n>\"; "
               "this machine has no SLURM; memory is capped at 80% of RAM unless --mem says otherwise, and a job "
-              "over its cap is killed). Don't start background work any other way (no nohup, setsid or &)."),
+              "over its cap is killed). Background work started any other way (nohup, setsid, &, "
+              "run_in_background) is refused. "
+              "Start anything that may take more than a few minutes this way from the start: a plain command "
+              "that outlasts its timeout is killed."),
 }
 
 

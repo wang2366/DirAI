@@ -56,6 +56,10 @@ from agent_prompts import (ANSWERS_PROMPT, APPROVAL, CARD_FIX, GIT_PROMPT, JOB_R
 import notes as sticky
 
 KEY_FILE = dirai_config.KEY_FILE
+# No background work outside the tracked kinds: scripts/bg_guard.py refuses nohup, setsid, "&",
+# run_in_background ... in an agent's Bash commands and names the dirai_job command instead.
+BG_GUARD_SETTINGS = json.dumps({"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [
+    {"type": "command", "command": "python3 " + os.path.join(dirai_config.SCRIPTS_DIR, "bg_guard.py")}]}]}})
 AGENT_RULE_MD = os.path.join(dirai_config.TOOL_DIR, "AGENT_RULE.md")   # agent conventions, appended to every run's instructions
 # DIRAI_CLAUDE_CMD (or its old name REVIEW_CLAUDE_CMD): the claude to run, if not the default
 CLAUDE_CMD = codex_engine.CLAUDE_CMD
@@ -2043,7 +2047,8 @@ class Agents:
                "--output-format", "stream-json", "--verbose"] + (
                ["--permission-mode", "manual", "--permission-prompt-tool", "stdio"] if mode == "ask"
                else ["--permission-mode", "dontAsk"]) + [
-               "--restricted", "--strict-mcp-config"] + (["--mcp-config", mcp_file] if mcp_file else []) + [
+               "--restricted", "--strict-mcp-config", "--settings", BG_GUARD_SETTINGS] + (
+               ["--mcp-config", mcp_file] if mcp_file else []) + [
                "--tools", TOOLS, "--add-dir"] + dirs + [
                "--append-system-prompt", self._instructions(agent_dir, colls, modes, mode),
                "--allowedTools"] + allow + ["--disallowedTools"] + deny
@@ -2372,7 +2377,11 @@ class Agents:
             path = os.environ.get("PATH", "")
             if USER_BIN not in path.split(os.pathsep):
                 path = USER_BIN + os.pathsep + path
-            env = dict(os.environ, PATH=path, DIRAI_AGENT_DIR=agent_dir, **model_env(model))
+            # No Claude Code background shells: a command past its timeout would move to one, which the server
+            # doesn't see and Claude kills when the run ends (2026-12-08). Without them it fails at its timeout,
+            # and long work goes through dirai_job (LONG_WORK), which the server tracks.
+            env = dict(os.environ, PATH=path, DIRAI_AGENT_DIR=agent_dir, CLAUDE_CODE_DISABLE_BACKGROUND_TASKS="1",
+                       **model_env(model))
             p = subprocess.Popen(cmd, cwd=agent_dir, env=env, stdin=subprocess.PIPE,
                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                  start_new_session=True)   # its own group, so Cancel stops its commands too
