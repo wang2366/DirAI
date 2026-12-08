@@ -2075,8 +2075,10 @@
     style.textContent = "a.rv-linkbtn{color:#fff!important;padding:0 7px;border-radius:9px;text-decoration:none!important;" +
       "font-weight:600;white-space:nowrap}a.rv-linkbtn:hover{outline:2px solid #0004}a.rv-linkbtn.rv-closed{opacity:.75}";
     document.head.appendChild(style);
-    // the tree's root URL path: this page's path without its agent folder
-    const here = decodeURI(location.pathname).replace(/index\.html$/, "").replace(/\/?$/, "/");
+    // the tree's root URL path: this page's path without its agent folder. Runs of "/" count as one, as
+    // the server serves them (a URL typed as a//b keeps its empty segment through relative links)
+    const oneSlash = s => s.replace(/\/{2,}/g, "/");
+    const here = oneSlash(decodeURI(location.pathname)).replace(/index\.html$/, "").replace(/\/?$/, "/");
     const root = AGENT ? here.slice(0, here.length - AGENT.length - 1) : here;
     function agentOfLink(a) {
       const href = a.getAttribute("href");
@@ -2085,7 +2087,7 @@
       try { u = new URL(href, location.href); } catch (e) { return null; }
       if (u.origin !== location.origin) return null;
       let p;
-      try { p = decodeURI(u.pathname); } catch (e) { return null; }
+      try { p = oneSlash(decodeURI(u.pathname)); } catch (e) { return null; }
       if (!p.startsWith(root) || !/(\/|\/index\.html)$/.test(p) && /\.[^/]*$/.test(p)) return null;
       return p.slice(root.length).replace(/(^|\/)index\.html$/, "").replace(/\/$/, "");
     }
