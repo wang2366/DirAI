@@ -238,8 +238,36 @@ def transcript(session_id):
     return paths[0] if paths else None
 
 
+def command_output(text):
+    """The output of the shell commands (Bash tool) in transcript lines text: only what a command printed.
+    Not the prompt or an automatic message (a "Jobs finished: <id>" message would start a wait on that
+    id again, a loop), nor the agent's own words, nor files it read."""
+    bash, out = set(), []
+    for line in text.splitlines():
+        try:
+            e = json.loads(line)
+            content = e["message"]["content"]
+        except (ValueError, KeyError, TypeError):
+            continue
+        if not isinstance(content, list):
+            continue
+        for c in content:
+            if not isinstance(c, dict):
+                continue
+            if c.get("type") == "tool_use" and c.get("name") == "Bash":
+                bash.add(c.get("id"))
+            elif c.get("type") == "tool_result" and c.get("tool_use_id") in bash:
+                r = c.get("content")
+                if isinstance(r, list):
+                    r = "\n".join(x.get("text", "") for x in r if isinstance(x, dict))
+                if isinstance(r, str):
+                    out.append(r)
+    return "\n".join(out)
+
+
 def submitted_jobs(session_id, offset):
-    """Job ids (job_ids) in the session's transcript after byte offset (this run's part)."""
+    """Job ids (job_ids) printed by the commands of the session's transcript after byte offset (this
+    run's part; command_output)."""
     path = transcript(session_id)
     if not path:
         return []
@@ -249,7 +277,7 @@ def submitted_jobs(session_id, offset):
             text = f.read().decode("utf-8", "replace")
     except OSError:
         return []
-    return job_ids(text)
+    return job_ids(command_output(text))
 
 
 class RunCancelled(Exception):

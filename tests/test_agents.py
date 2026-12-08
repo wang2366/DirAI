@@ -719,6 +719,18 @@ class AgentsTest(unittest.TestCase):
         self.rv.cancel("p")
         self.assertNotIn("jobs_unreported", self.data()["p"])
 
+    def test_ended_modal_call_in_output_is_not_waited_on(self):
+        """2026-12-08: a printed event log named an old Modal call; each "Jobs finished" message about it
+        started a new wait (J1 waits on ended jobs too). A Modal id is waited on only while it runs;
+        a SLURM id that ended in the run is still reported (J1)."""
+        agent_dir = os.path.join(self.root, "p")
+        old, live = "fc-01M8YBPPNYYC3CCT757XBHVPGY", "fc-01M802JHKV6EGWE1TXR87GA3JQ"
+        with mock.patch.object(agents.jobs, "slurm_active", lambda: []), \
+                mock.patch.object(agents.jobs, "register_modal", lambda d, ids: [i for i in ids if i == live]), \
+                mock.patch.object(agents.jobs, "agent_jobs", lambda *a, **k: []):
+            self.assertEqual(self.rv._jobs_to_wait_for(agent_dir, None, 0, submitted=[old, "5"]), ["5"])
+            self.assertEqual(self.rv._jobs_to_wait_for(agent_dir, None, 0, submitted=[old, live]), [live])
+
     def test_check_job_waits_local_job_without_slurm(self):
         """No SLURM on the machine: a local job keeps the agent working; its end messages the agent
         with the exit code and the log's last lines."""
