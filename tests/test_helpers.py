@@ -84,14 +84,14 @@ class PermissionRules(unittest.TestCase):
     def test_unusable(self):
         # F2/F4: rules no later command can match (pieces of inline scripts), from tree-view's grants
         junk = ['Bash(        self.cards = {}   # index.html path -> …)', "Bash(<b>The decision:</b> whether)",
-                'Bash("""Mock-up of the agent list\'s Tree tab""")', "Bash(assert a:*)", "Bash(import os)",
+                'Bash("""Mock-up of the agent list\'s Tree tab""")', "Bash(assert a:*)", "Bash(self.x = 1)",
                 "Bash(def f(x):)", "Bash(# a comment)", "Bash(python3 - <<'EOF')", "Bash(a\nb)", "Bash(%s)" % ("x " * 120)]
         for rule in junk:
             self.assertTrue(perms.unusable(rule), rule)
         for rule in ["Bash(git status)", "Bash(ls -l /x)", "Bash(make all:*)", "Bash(cd /x)", "Bash(./run.sh /data)",
                      "Bash(FOO=1 ls)", "Bash(%s/agent_rm.sh x)" % util.TMP, "Edit(//x/y.py)", "Read(//data/**)", "WebFetch"]:
             self.assertEqual(perms.unusable(rule), "", rule)
-        self.assertEqual(perms.keepable(["Bash(import os)", "Bash(ls -l /x)"]), ["Bash(ls -l /x)"])
+        self.assertEqual(perms.keepable(["Bash(self.x = 1)", "Bash(ls -l /x)"]), ["Bash(ls -l /x)"])
         heredoc = perms.denial_rules({"tool_name": "Bash", "tool_input": {
             "command": "python3 - <<'EOF'\na = 1; b = 2 | 3\nEOF\n"}})
         self.assertEqual(perms.keepable(heredoc), [])                 # Always keeps none of it

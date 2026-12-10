@@ -33,6 +33,8 @@ class Pull(unittest.TestCase):
         git(self.other, "commit", "-q", "-m", "first")
         git(self.other, "push", "-q", "origin", "HEAD:main")
         git(base, "clone", "-q", self.up, self.tool)
+        for k, v in (("user.name", "t"), ("user.email", "t@t")):   # pull()'s rebase runs without ENV's identity
+            git(self.tool, "config", k, v)
         self_update._state.update(fetched=time.time(), fetch_error="", pulled="", note="")   # no background fetch
 
     def push_change(self, path="lib/a.py", text="a = 2\n", msg="second"):

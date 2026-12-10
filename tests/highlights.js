@@ -26,10 +26,10 @@ const check = (ok, what) => { console.log((ok ? "ok   " : "FAIL ") + what); if (
   page.on("pageerror", e => e.message === "Failed to fetch" || errors.push(e.message));   // the aborted requests below
   await page.route("**/*", r => {
     const u = new URL(r.request().url());
-    if (u.pathname === "/") return r.fulfill({contentType: "text/html", body: NOW});
+    if (u.pathname === "/") return r.fulfill({contentType: "text/html; charset=utf-8", body: NOW});
     const js = u.pathname.match(/^\/_review\/(panel|files)\.js$/);
-    if (js) return r.fulfill({contentType: "text/javascript", body: fs.readFileSync(path.join(WEB, js[1] + ".js"), "utf8")});
-    if (u.pathname === "/_review/prev") return r.fulfill({contentType: "text/html", body: OLD});
+    if (js) return r.fulfill({contentType: "text/javascript; charset=utf-8", body: fs.readFileSync(path.join(WEB, js[1] + ".js"), "utf8")});
+    if (u.pathname === "/_review/prev") return r.fulfill({contentType: "text/html; charset=utf-8", body: OLD});
     if (u.pathname === "/_review/files") return r.fulfill({contentType: "application/json", body: JSON.stringify(files)});
     return r.abort();   // the thread's state, the CDN: not needed here
   });

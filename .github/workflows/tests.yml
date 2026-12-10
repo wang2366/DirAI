@@ -9,13 +9,13 @@ jobs:
     runs-on: ubuntu-22.04        # setup-python has 3.8 here, not on ubuntu-24.04
     timeout-minutes: 15          # a server that never starts can't burn hours
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: "3.8"  # what the owner's machine runs
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v5
         with:
-          node-version: "20"
+          node-version: "24"
       - name: Playwright for the 3 browser tests (skipped without it)
         run: npm install --no-save playwright && npx playwright install --with-deps chromium
       - name: Unit tests

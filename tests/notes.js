@@ -47,8 +47,8 @@ const check = (ok, what) => { console.log((ok ? "ok   " : "FAIL ") + what); if (
   page.on("dialog", d => { errors.push("a browser dialog opened: " + d.message()); d.dismiss(); });
   await page.route("**/*", r => {
     const u = new URL(r.request().url()), json = o => r.fulfill({contentType: "application/json", body: JSON.stringify(o)});
-    if (u.pathname === "/") return r.fulfill({contentType: "text/html", body: PAGE});
-    if (u.pathname === "/_review/panel.js") return r.fulfill({contentType: "text/javascript", body: fs.readFileSync(path.join(WEB, "panel.js"), "utf8")});
+    if (u.pathname === "/") return r.fulfill({contentType: "text/html; charset=utf-8", body: PAGE});
+    if (u.pathname === "/_review/panel.js") return r.fulfill({contentType: "text/javascript; charset=utf-8", body: fs.readFileSync(path.join(WEB, "panel.js"), "utf8")});
     if (u.pathname === "/_review/state") return json(state());
     if (u.pathname === "/_review/notes") {
       const b = JSON.parse(r.request().postData());
