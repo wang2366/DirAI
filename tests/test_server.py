@@ -5,6 +5,7 @@ import http.client
 import io
 import json
 import os
+import re
 import shutil
 import socket
 import subprocess
@@ -142,9 +143,12 @@ class Server(unittest.TestCase):
 
     # --- owner --------------------------------------------------------------------------
     def test_owner_index_and_agent_list(self):
-        self.assertIn('<script src="/_review/panel.js" data-agent="p1"></script>'
-                      '<script src="/_review/new_agent.js" data-base="p1" data-root="%s"></script>' % self.root,
-                      self.get("/p1/", owner=True))
+        page = self.get("/p1/", owner=True)
+        self.assertRegex(page, r'<script src="/_review/panel\.js" data-agent="p1" data-v="\d+-\d+"></script>'
+                         + re.escape('<script src="/_review/new_agent.js" data-base="p1" data-root="%s"></script>'
+                                     % self.root))
+        self.assertIn('<p data-dirai-l="1">hello</p>', page)     # line stamps (sel_stamp.py), owner only
+        self.assertNotIn("data-dirai-l", self.get("/p1/"))
         lst = self.get("/www/index.html", owner=True)
         self.assertIn('<script src="/_review/agent_list.js"></script>', lst)
         self.assertIn('data-base="" data-root="%s"' % self.root, lst)

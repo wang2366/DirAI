@@ -12,7 +12,6 @@ import agent_prompts
 import agents
 import notes
 import sel_stamp
-import shares
 
 PAGE = ("<!DOCTYPE html>\n<html><head><title>t</title><script>var a = '<p>';</script></head>\n<body>\n"
         "<h2 id=\"a\">One</h2>\n<p>the rate is high</p>\n"
@@ -136,6 +135,7 @@ class Placed(unittest.TestCase):
 
 class GhEnv(unittest.TestCase):
     def test_no_dbus_autolaunch(self):
+        import shares   # here, not at the top: test_shares sets the env shares.py reads on import
         old = os.environ.pop("DBUS_SESSION_BUS_ADDRESS", None)
         try:
             self.assertEqual(shares.bare_env()["DBUS_SESSION_BUS_ADDRESS"], "disabled:")
