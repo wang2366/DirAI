@@ -31,8 +31,8 @@ const check = (ok, what) => { console.log((ok ? "ok   " : "FAIL ") + what); if (
   page.on("pageerror", e => e.message === "Failed to fetch" || errors.push(e.message));
   await page.route("**/*", r => {
     const u = new URL(r.request().url());
-    if (u.pathname === "/t/me/index.html") return r.fulfill({contentType: "text/html", body: PAGE});
-    if (u.pathname === "/_review/panel.js") return r.fulfill({contentType: "text/javascript", body: fs.readFileSync(path.join(WEB, "panel.js"), "utf8")});
+    if (u.pathname === "/t/me/index.html") return r.fulfill({contentType: "text/html; charset=utf-8", body: PAGE});
+    if (u.pathname === "/_review/panel.js") return r.fulfill({contentType: "text/javascript; charset=utf-8", body: fs.readFileSync(path.join(WEB, "panel.js"), "utf8")});
     if (u.pathname === "/_review/all") return r.fulfill({contentType: "application/json", body: JSON.stringify(ALL)});
     return r.abort();
   });

@@ -335,7 +335,7 @@ class AgentsTest(unittest.TestCase):
         data = {"p": dict(agents.Agents._blank(), session_id="s1")}
         with open(os.path.join(self.root, "www", "agents.json"), "w") as f:
             json.dump(data, f)
-        rules = perms_rules("python3 - <<'EOF'\nimport os\nself.cards = {}\nEOF\nmake all")
+        rules = perms_rules("python3 - <<'EOF'\nself.x = 1\nself.cards = {}\nEOF\nmake all")
         self.assertTrue(self.rv.grant("p", rules, True))
         st = self.data()["p"]
         self.assertEqual(st["grants"], ["Bash(make all:*)"])
@@ -344,14 +344,14 @@ class AgentsTest(unittest.TestCase):
 
     def test_remove_grant(self):
         # F4: the × in the Permissions list
-        data = {"p": dict(agents.Agents._blank(), grants=["Bash(import os)", "Bash(make)", "Read(//data/**)"])}
+        data = {"p": dict(agents.Agents._blank(), grants=["Bash(self.x = 1)", "Bash(make)", "Read(//data/**)"])}
         with open(os.path.join(self.root, "www", "agents.json"), "w") as f:
             json.dump(data, f)
         info = self.rv.state("p")["grant_info"]
         self.assertEqual([bool(g["unusable"]) for g in info], [True, False, False])
-        self.assertEqual(self.rv.remove_grant("p", ["Bash(import os)"]), 1)
+        self.assertEqual(self.rv.remove_grant("p", ["Bash(self.x = 1)"]), 1)
         self.assertEqual(self.data()["p"]["grants"], ["Bash(make)", "Read(//data/**)"])
-        self.assertEqual(self.texts()[-1], "Permission removed: Bash(import os)")
+        self.assertEqual(self.texts()[-1], "Permission removed: Bash(self.x = 1)")
         self.assertEqual(self.rv.remove_grant("p", ["Bash(nope)"]), 0)     # unknown: nothing changes
         self.assertEqual(self.data()["p"]["grants"], ["Bash(make)", "Read(//data/**)"])
 
@@ -444,7 +444,7 @@ class AgentsTest(unittest.TestCase):
                 sent.append(msg)
         live = Live()
         self.rv.live["p"] = live
-        req = {"tool_name": "Bash", "input": {"command": "python3 - <<'EOF'\nimport os\nEOF"}}
+        req = {"tool_name": "Bash", "input": {"command": "python3 - <<'EOF'\nself.x = 1\nEOF"}}
         self.rv._ask("p", live, "r1", req)
         e = self.data()["p"]["thread"][-1]
         self.assertEqual((e["rules"], e["heredoc"]), ([], True))

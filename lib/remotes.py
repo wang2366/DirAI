@@ -902,12 +902,16 @@ class Remotes:
             return [d for d in self.trees.values() if d.get("reporter") == tid]
         rec["hosts"] = report.get("hosts", [])
         for d in report.get("trees", []):
-            if d.get("ident") == self.me or self.me in d.get("idents", []) or not d.get("fport"):
-                continue     # this machine again (a cycle) or not reachable there
+            if d.get("ident") == self.me or self.me in d.get("idents", []):
+                continue     # this machine again (a cycle)
             did = "%s/%s" % (rec["host"], d["id"])
-            # on the reporter's machine, its forwarder for that tree listens on 127.0.0.1
-            node = rec["node"] if rec["node"] not in (None, rec["ident"]) else None
-            self.ensure_tunnel(did, self.links[rec["host"]], d["fport"], node, rec.get("user"))
+            if d.get("fport"):
+                # on the reporter's machine, its forwarder for that tree listens on 127.0.0.1
+                node = rec["node"] if rec["node"] not in (None, rec["ident"]) else None
+                self.ensure_tunnel(did, self.links[rec["host"]], d["fport"], node, rec.get("user"))
+            else:
+                # not reachable there (stopped): still listed, so Start and Forget can be relayed to it
+                self.drop(did)
             drec = {"id": did, "host": rec["host"], "machine": d["machine"], "ident": d.get("ident", ""),
                     "idents": [rec["ident"]] + d.get("idents", []), "via": [rec["host"]] + d.get("via", []),
                     "root": d["root"], "port": d.get("port"), "node": d.get("node"), "job": d.get("job"),
@@ -918,7 +922,8 @@ class Remotes:
                     "permissions": d.get("permissions"), "perm_error": d.get("perm_error", ""),
                     "tree_id": d.get("tree_id", ""),
                     "error": d.get("error", "")}
-            self.forwarder(did, self.tports[did][1], key)
+            if d.get("fport"):
+                self.forwarder(did, self.tports[did][1], key)
             with self.lock:
                 if self.busy.get(did) and drec["state"] != "alive":
                     drec["state"] = self.busy[did]

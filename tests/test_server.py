@@ -420,13 +420,13 @@ class Server(unittest.TestCase):
         path = os.path.join(self.root, "www", "agents.json")
         with open(path) as f:
             data = json.load(f)
-        data["u1"] = {"status": "none", "thread": [], "denials": [], "grants": ["Bash(import os)", "Bash(make)"]}
+        data["u1"] = {"status": "none", "thread": [], "denials": [], "grants": ["Bash(self.x = 1)", "Bash(make)"]}
         with open(path, "w") as f:
             json.dump(data, f)
         self.assertEqual([g["unusable"] != "" for g in self.api("state", agent="u1")["grant_info"]], [True, False])
-        self.assertEqual(self.post("ungrant", {"agent": "u1", "rules": ["Bash(import os)"]}), {"ok": True})
+        self.assertEqual(self.post("ungrant", {"agent": "u1", "rules": ["Bash(self.x = 1)"]}), {"ok": True})
         self.assertEqual([g["rule"] for g in self.api("state", agent="u1")["grant_info"]], ["Bash(make)"])
-        self.assertIn("error", self.post("ungrant", {"agent": "u1", "rules": ["Bash(import os)"]}))
+        self.assertIn("error", self.post("ungrant", {"agent": "u1", "rules": ["Bash(self.x = 1)"]}))
 
     def test_schedule(self):
         util.write(os.path.join(self.root, "s1", "index.html"), "<html><body><p>hello</p></body></html>")

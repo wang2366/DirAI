@@ -26,10 +26,10 @@ const check = (ok, what) => { console.log((ok ? "ok   " : "FAIL ") + what); if (
   page.on("pageerror", e => e.message === "Failed to fetch" || errors.push(e.message));   // the aborted requests below
   await page.route("**/*", r => {
     const u = new URL(r.request().url());
-    if (u.pathname === "/") return r.fulfill({contentType: "text/html", body: NOW});
+    if (u.pathname === "/") return r.fulfill({contentType: "text/html; charset=utf-8", body: NOW});
     const js = u.pathname.match(/^\/_review\/(panel|files)\.js$/);
-    if (js) return r.fulfill({contentType: "text/javascript", body: fs.readFileSync(path.join(WEB, js[1] + ".js"), "utf8")});
-    if (u.pathname === "/_review/prev") return r.fulfill({contentType: "text/html", body: OLD});
+    if (js) return r.fulfill({contentType: "text/javascript; charset=utf-8", body: fs.readFileSync(path.join(WEB, js[1] + ".js"), "utf8")});
+    if (u.pathname === "/_review/prev") return r.fulfill({contentType: "text/html; charset=utf-8", body: OLD});
     if (u.pathname === "/_review/files") return r.fulfill({contentType: "application/json", body: JSON.stringify(files)});
     return r.abort();   // the thread's state, the CDN: not needed here
   });
@@ -42,7 +42,8 @@ const check = (ok, what) => { console.log((ok ? "ok   " : "FAIL ") + what); if (
     .filter(e => !/^(SCRIPT|STYLE)$/.test(e.tagName) && !/^(rv-|dirai-)/.test(e.id))
     .map(e => (e.classList.contains("rv-removed") ? "removed:" : e.classList.contains("rv-changed") ? "changed:" :
       e.classList.contains("rv-edited") ? "edited:" : "") +
-      (e.classList.contains("rv-removed") ? [...e.lastChild.children].map(c => c.textContent).join("+") : e.textContent.trim())));
+      (e.classList.contains("rv-removed") ? [...e.lastChild.children].map(c => c.textContent).join("+") :
+      [...e.childNodes].filter(c => !(c.id || "").startsWith("rv-")).map(c => c.textContent).join("").trim())));   // the h1's favorite star aside
   check(JSON.stringify(body) === JSON.stringify(["T", "keep one", "math x2x^2x2 kept", "removed:gone A+gone B", "r1", "removed:row gone",
     "edited:edited oldnew", "keep two", "changed:brand new"]), "index.html: removed blocks where they were, changed ones yellow: " + JSON.stringify(body));
   // an edited block: only its words marked, the old ones struck through where they were
