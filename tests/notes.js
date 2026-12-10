@@ -63,7 +63,10 @@ const check = (ok, what) => { console.log((ok ? "ok   " : "FAIL ") + what); if (
     return r.abort();   // prev, CDN: not needed here
   });
   await page.goto("http://dirai.test/");
-  await page.waitForSelector("mark.rv-note");
+  await page.waitForSelector("mark.rv-note").catch(e => {   // say why: the page's errors and what the panel drew
+    console.log("page errors: " + errors.join("; "));
+    throw e;
+  });
 
   const marks = await page.$$eval("mark.rv-note", ms => ms.map(m => ({id: m.dataset.note, n: m.dataset.n || "", text: m.textContent,
     p: m.closest("p").textContent.slice(0, 6), cls: m.className})));

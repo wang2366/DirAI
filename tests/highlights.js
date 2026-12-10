@@ -42,7 +42,8 @@ const check = (ok, what) => { console.log((ok ? "ok   " : "FAIL ") + what); if (
     .filter(e => !/^(SCRIPT|STYLE)$/.test(e.tagName) && !/^(rv-|dirai-)/.test(e.id))
     .map(e => (e.classList.contains("rv-removed") ? "removed:" : e.classList.contains("rv-changed") ? "changed:" :
       e.classList.contains("rv-edited") ? "edited:" : "") +
-      (e.classList.contains("rv-removed") ? [...e.lastChild.children].map(c => c.textContent).join("+") : e.textContent.trim())));
+      (e.classList.contains("rv-removed") ? [...e.lastChild.children].map(c => c.textContent).join("+") :
+      [...e.childNodes].filter(c => !(c.id || "").startsWith("rv-")).map(c => c.textContent).join("").trim())));   // the h1's favorite star aside
   check(JSON.stringify(body) === JSON.stringify(["T", "keep one", "math x2x^2x2 kept", "removed:gone A+gone B", "r1", "removed:row gone",
     "edited:edited oldnew", "keep two", "changed:brand new"]), "index.html: removed blocks where they were, changed ones yellow: " + JSON.stringify(body));
   // an edited block: only its words marked, the old ones struck through where they were
