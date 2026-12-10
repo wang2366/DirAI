@@ -7,7 +7,7 @@ on:
 jobs:
   unittest:
     runs-on: ubuntu-22.04        # setup-python has 3.8 here, not on ubuntu-24.04
-    timeout-minutes: 15          # a server that never starts can't burn hours
+    timeout-minutes: 10          # a whole run takes ~2 min, failed ones too; this only stops a hang
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6
@@ -17,6 +17,8 @@ jobs:
         with:
           node-version: "24"
       - name: Playwright for the 3 browser tests (skipped without it)
+        timeout-minutes: 4       # ~40 s normally
         run: npm install --no-save playwright && npx playwright install --with-deps chromium
       - name: Unit tests
+        timeout-minutes: 6       # ~1 min normally
         run: env NODE_PATH="$PWD/node_modules" python3 -m unittest discover -s tests -t . -v
