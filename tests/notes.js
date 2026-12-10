@@ -70,7 +70,7 @@ const check = (ok, what) => { console.log((ok ? "ok   " : "FAIL ") + what); if (
   });
 
   const marks = await page.$$eval("mark.rv-note", ms => ms.map(m => ({id: m.dataset.note, n: m.dataset.n || "", text: m.textContent,
-    p: m.closest("p").textContent.slice(0, 6), cls: m.className})));
+    p: (m.closest("p") || m.parentElement).textContent.slice(0, 6), cls: m.className})));   // some marks sit in a div or td
   check(marks.some(m => m.id === "n1" && m.p === "Later:"), "note 1 sits on the second 'rates agree' (its neighbours)");
   check(!marks.some(m => m.id === "n1" && m.p === "the ra"), "and not on the first");
   check(marks.filter(m => m.id === "n2").map(m => m.text).join("") === "except deck 4", "note 2 marks exactly its text");
