@@ -63,6 +63,8 @@ const check = (ok, what) => { console.log((ok ? "ok   " : "FAIL ") + what); if (
     if (u.pathname === "/_review/comment") { sent = JSON.parse(r.request().postData()); return json({ok: true}); }
     return r.abort();   // prev, CDN: not needed here
   });
+  let loads = 0;   // a reload by panel.js would start the page's late content over
+  page.on("load", () => loads++);
   await page.goto("http://dirai.test/");
   await page.waitForSelector("mark.rv-note").catch(e => {   // say why: the page's errors and what the panel drew
     console.log("page errors: " + errors.join("; "));
@@ -82,11 +84,14 @@ const check = (ok, what) => { console.log((ok ? "ok   " : "FAIL ") + what); if (
 
   await page.click("#rv-btn");
   await page.click("#rv-notessum");
-  await page.waitForSelector('mark.rv-note[data-note="n6"]', {timeout: 5000}).catch(() => null);
+  // the late content first (the page's own script, 500 ms after load), then the panel's redraw for it
+  let waited = "";
+  await page.waitForSelector("#late table", {timeout: 10000}).catch(e => { waited = "late content: " + e.message.split("\n")[0]; });
+  await page.waitForSelector('mark.rv-note[data-note="n6"]', {timeout: 5000}).catch(e => { waited += "; note 6: " + e.message.split("\n")[0]; });
   const n6 = await page.$$eval('mark.rv-note[data-note="n6"]', ms => ms.map(m => m.textContent).join("|"));
   check(/^the first line/.test(n6) && /second line of the late code block$/.test(n6),
         "a note in content built later by the page's script, across an unselectable line number, is drawn" +
-        (n6 ? "" : ": #late is " + await page.$eval("#late", d => JSON.stringify(d.innerHTML.slice(0, 300))) +
+        (n6 ? "" : ": " + waited + "; page loads " + loads + "; #late is " + await page.$eval("#late", d => JSON.stringify(d.innerHTML.slice(0, 300))) +
           "; after one more page change: " + await page.evaluate(() => new Promise(ok => {   // a redraw then? (the observer)
             document.body.appendChild(document.createElement("i")).textContent = "x";
             setTimeout(() => ok([...document.querySelectorAll('mark.rv-note[data-note="n6"]')].map(m => m.textContent).join("|") || "still not drawn"), 1500);
