@@ -85,7 +85,12 @@ const check = (ok, what) => { console.log((ok ? "ok   " : "FAIL ") + what); if (
   await page.waitForSelector('mark.rv-note[data-note="n6"]', {timeout: 5000}).catch(() => null);
   const n6 = await page.$$eval('mark.rv-note[data-note="n6"]', ms => ms.map(m => m.textContent).join("|"));
   check(/^the first line/.test(n6) && /second line of the late code block$/.test(n6),
-        "a note in content built later by the page's script, across an unselectable line number, is drawn");
+        "a note in content built later by the page's script, across an unselectable line number, is drawn" +
+        (n6 ? "" : ": #late is " + await page.$eval("#late", d => JSON.stringify(d.innerHTML.slice(0, 300))) +
+          "; after one more page change: " + await page.evaluate(() => new Promise(ok => {   // a redraw then? (the observer)
+            document.body.appendChild(document.createElement("i")).textContent = "x";
+            setTimeout(() => ok([...document.querySelectorAll('mark.rv-note[data-note="n6"]')].map(m => m.textContent).join("|") || "still not drawn"), 1500);
+          }))));
   const list = await page.$$eval(".rv-nitem", rows => rows.map(r => r.textContent));
   check(await page.$$eval('mark.rv-note[data-note="n7"]', ms => ms.map(m => m.textContent).join("")) === "your callkeep",
         "a note on text CSS shows in capitals is drawn (case ignored)");
