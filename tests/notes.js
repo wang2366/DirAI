@@ -12,7 +12,7 @@ const PAGE = `<html><body><h1>T</h1><h2>Rates</h2><p>the rates agree to 1e-12 ex
 <svg data-dirai-src="d.svg" width="300" height="40"><text x="5" y="20">S1:</text><text x="40" y="20">one team repo</text></svg>
 <script>setTimeout(() => document.getElementById("late").innerHTML = "<table><tr><td style='user-select:none'>11</td><td>the first line of the late code block</td></tr>" +
   "<tr><td style='user-select:none'>12</td><td>the second line of the late code block</td></tr></table>", 500);</script>
-<script src="/_review/panel.js" data-agent="a"></script></body></html>`;
+<script src="/_review/tab_alert.js"></script><script src="/_review/panel.js" data-agent="a"></script></body></html>`;   // as the server serves an agent page
 const note = (id, n, text, extra) => Object.assign({id, n, text, before: "", after: "", heading: "Rates", note: "", state: "open"}, extra);
 let notes = [
   note("n1", 1, "rates agree", {before: "Later:the", after: "againafter", note: "which decks?"}),   // the 2nd copy
@@ -48,7 +48,8 @@ const check = (ok, what) => { console.log((ok ? "ok   " : "FAIL ") + what); if (
   await page.route("**/*", r => {
     const u = new URL(r.request().url()), json = o => r.fulfill({contentType: "application/json", body: JSON.stringify(o)});
     if (u.pathname === "/") return r.fulfill({contentType: "text/html; charset=utf-8", body: PAGE});
-    if (u.pathname === "/_review/panel.js") return r.fulfill({contentType: "text/javascript; charset=utf-8", body: fs.readFileSync(path.join(WEB, "panel.js"), "utf8")});
+    const js = u.pathname.match(/^\/_review\/(panel|tab_alert)\.js$/);
+    if (js) return r.fulfill({contentType: "text/javascript; charset=utf-8", body: fs.readFileSync(path.join(WEB, js[1] + ".js"), "utf8")});
     if (u.pathname === "/_review/state") return json(state());
     if (u.pathname === "/_review/notes") {
       const b = JSON.parse(r.request().postData());
