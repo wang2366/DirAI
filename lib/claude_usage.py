@@ -71,12 +71,22 @@ def _credentials():
     return json.loads(p.stdout)
 
 
+def _login_changed(since):
+    """True if Claude Code's credentials file was written after since (it renewed the token, or a new
+    login); False without the file (macOS Keychain)."""
+    try:
+        return os.path.getmtime(CREDENTIALS) > since
+    except OSError:
+        return False
+
+
 def _fetch():
     login = _credentials()["claudeAiOauth"]
     expires = (login.get("expiresAt") or 0) / 1000
     if expires and expires < time.time():     # asking with it only gets refusals (and 429s)
-        raise OSError("Claude Code's login token here expired %d min ago; it is renewed whenever Claude Code "
-                      "runs on this machine (any agent run, or `claude` once)" % ((time.time() - expires) // 60))
+        raise OSError("Claude Code's login token here expired %d min ago; Claude Code renews it whenever it "
+                      "runs on this machine (any agent run, or `claude` once), and the usage is read again "
+                      "as soon as it has" % ((time.time() - expires) // 60))
     token = login["accessToken"]
     req = urllib.request.Request(URL, headers={"Authorization": "Bearer " + token,
                                                "anthropic-beta": "oauth-2025-04-20"})
@@ -194,11 +204,12 @@ def usage():
     """{"session": {"percent", "resets"}, "weekly": {...}, "checked": epoch, "error": str|None}.
     Every DirAI server on this account shares one reading (SHARED), so they don't each poll the
     endpoint (it answers 429 to bursts). A failed request keeps the last good numbers, marked
-    "stale", and isn't retried for BACKOFF_S."""
+    "stale", and isn't retried for BACKOFF_S, unless Claude Code's login changed since (a renewed token)."""
     with _lock:
         now = time.time()
         u = dirai_config.load_json(SHARED, None) or _cache["usage"]
-        if u and now - u.get("checked", 0) < (BACKOFF_S if u.get("error") else CACHE_S):
+        if u and now - u.get("checked", 0) < (BACKOFF_S if u.get("error") else CACHE_S) and not (
+                u.get("error") and _login_changed(u.get("checked", 0))):
             _cache["usage"] = u
             return dict(u, stop=levels(u))
         try:
