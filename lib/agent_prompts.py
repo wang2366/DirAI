@@ -6,6 +6,7 @@ import html
 import os
 import re
 
+import agent_files
 import dirai_config
 
 SYSTEM_PROMPT = """You are one of the owner's agents, served from their tree {root}. You are the agent
@@ -172,23 +173,102 @@ def visible_chars(source):
     return "".join(chars), lines
 
 
-def selection_lines(path, text):
+def _low(s):
+    """s in lower case, one character for one (so positions stay), as panel.js compares (CSS may
+    capitalise what a selection holds)."""
+    return "".join(c.lower() if len(c.lower()) == 1 else c for c in s)
+
+
+def selection_lines(path, text, before="", after="", at=None):
     """(first, last) source lines of the selected text in path, or None if it can't be found
-    (text built by scripts, or split by markup the browser shows differently)."""
+    (text built by scripts, or split by markup the browser shows differently).
+    Of the copies of the text, the one whose neighbours match before/after best (the page text just
+    before and after the selection, whitespace removed, as panel.js noteContext() gives it); without
+    them, the first. at: (l, lmax) from the page's line stamps (sel_stamp.py): the selection starts in an
+    element whose start tag is on line l, and ends before the next element after it, on line lmax (0:
+    none); only copies there count, and None if there is none (text a page's script draws there)."""
     try:
         with open(path, encoding="utf-8", errors="replace") as f:
             visible, lines = visible_chars(f.read())
     except OSError:
         return None
-    sel = re.sub(r"\s", "", text)
+    vis, sel = _low(visible), _low(re.sub(r"\s", "", text))
+    bf, af = _low(re.sub(r"\s", "", before or "")), _low(re.sub(r"\s", "", after or ""))
     head, tail = sel[:SEL_KEY], sel[-SEL_KEY:]
-    i = visible.find(head) if head else -1
-    if i < 0:
-        return None
-    j = visible.find(tail, i)
-    if j < 0 or j - i > 2 * len(sel) + 200:   # end not found near the start: give the start only
-        return lines[i], lines[i]
-    return lines[i], lines[j + len(tail) - 1]
+    best, score = None, -1
+    i = vis.find(head) if head else -1
+    while i >= 0:
+        j = vis.find(tail, i)
+        if j < 0 or j - i > 2 * len(sel) + 200:   # end not found near the start: the start only
+            end, k = i, i + len(head)
+        else:
+            end = k = j + len(tail)
+            end -= 1
+        if not at or (lines[i] >= at[0] and (not at[1] or lines[end] <= at[1])):
+            s = t = 0
+            while s < len(bf) and i - 1 - s >= 0 and vis[i - 1 - s] == bf[-1 - s]:
+                s += 1
+            while t < len(af) and k + t < len(vis) and vis[k + t] == af[t]:
+                t += 1
+            if s + t > score:
+                best, score = (lines[i], lines[end]), s + t
+        i = vis.find(head, i + 1)
+    return best
+
+
+CODE_FILE = re.compile(r"[\w.-]+(?:/[\w.-]+)*\.[A-Za-z]\w{0,5}")
+
+
+def caption_files(agent_dir, caption):
+    """[(name, path)] of the files of the agent's folder that a figure's caption names, in its order."""
+    out = []
+    for name in CODE_FILE.findall(caption or ""):
+        path = agent_files.file_path(agent_dir, name)
+        if path and name not in [n for n, _ in out]:
+            out.append((name, path))
+    return out
+
+
+def _read_lines(path):
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            return f.read().splitlines()
+    except OSError:
+        return []
+
+
+def chart_line(path, key, tip=False):
+    """The line (1-based) of the chart source path (a Mermaid .mmd) that defines the node, subgraph or edge
+    whose id is key (Mermaid's data-id), or with tip: its "%% tip <key>" line (the hover panel's text,
+    the flowchart kit). An edge's id is L_<from>_<to>_<n> (or with "-"): the line with from ... to. None
+    if not found."""
+    src = _read_lines(path)
+    k = re.escape(key)
+    pats = [r"^\s*%%%%\s*tip\s+%s(?![\w-])" % k] if tip else []
+    pats.append(r"^\s*(?:subgraph\s+)?%s(?![\w-])" % k)
+    for p in pats:
+        for n, line in enumerate(src, 1):
+            if re.search(p, line):
+                return n
+    m = re.match(r"L[_-](.+)[_-]\d+$", key)
+    if m:   # an edge: split from_to at each "_"/"-" until both ends are on one line, in order
+        mid = m.group(1)
+        for x in [x.start() for x in re.finditer(r"[_-]", mid)]:
+            a, b = re.escape(mid[:x]), re.escape(mid[x + 1:])
+            for n, line in enumerate(src, 1):
+                if re.search(r"(?<![\w-])%s(?![\w-]).*?(?:--|==|-\.).*?(?<![\w-])%s(?![\w-])" % (a, b), line):
+                    return n
+    return None
+
+
+def literal_lines(path, text):
+    """Lines (1-based) of path that hold text as written (a diagram label in the script that draws it)."""
+    return [n for n, line in enumerate(_read_lines(path), 1) if text in line]
+
+
+def _span(lines):
+    a, b = lines
+    return str(a) if a == b else "%s-%s" % (a, b)
 
 
 def selection_prompt(sel, text):
@@ -199,13 +279,28 @@ def selection_prompt(sel, text):
     if sel.get("lines"):
         a, b = sel["lines"]
         where.append("source line%s %s; read just the lines around %s unless you need more"
-                     % ("" if a == b else "s", a if a == b else "%s-%s" % (a, b), "it" if a == b else "them"))
+                     % ("" if a == b else "s", _span(sel["lines"]), "it" if a == b else "them"))
+    if sel.get("oid"):
+        where.append("element id %s" % sel["oid"])
     quoted = "\n".join("> " + l for l in sel["text"].splitlines())
     name = sel.get("file") or "index.html"   # another file: shown raw at the end of index.html
     if sel.get("svg"):   # a diagram index.html shows (svg_inline.py): fixed by its plotting script
         name += ", a diagram in index.html (change the script that draws it, named in its caption)"
-    return ("The owner selected this text in %s%s:\n%s\n\nTheir message about it:\n%s"
-            % (name, " (%s)" % ", ".join(where) if where else "", quoted, text))
+    elif sel.get("chart"):   # drawn in the browser by the page's script (a Mermaid chart)
+        name += ", in a chart a script on the page draws (its text is in the file its caption names, not in index.html)"
+    extra = []
+    if sel.get("near") and len(sel["text"]) <= 200:   # which copy: the selection in its sentence
+        b, a = sel["near"]
+        extra.append("In: \u2026%s[%s]%s\u2026" % (b, re.sub(r"\s+", " ", sel["text"]), a))
+    for loc in sel.get("found") or []:     # where it is in the files the caption names (chart node, script)
+        extra.append(loc)
+    if sel.get("caption"):
+        extra.append("The figure's caption: %s" % sel["caption"])
+    if sel.get("cont"):
+        extra.append("The selection continues into %s; the lines above are where it starts." % sel["cont"])
+    return ("The owner selected this text in %s%s:\n%s\n%s\nTheir message about it:\n%s"
+            % (name, " (%s)" % ", ".join(where) if where else "", quoted,
+               "".join("%s\n" % e for e in extra), text))
 
 
 NOTE_CMD = "python3 " + os.path.join(dirai_config.SCRIPTS_DIR, "dirai_note.py")

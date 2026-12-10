@@ -12,6 +12,7 @@ They live in the agent's own folder, <agent>/.notes.json: a dot-file, so the Fil
 it (agent_files.py skips dot-names), and the repo's .gitignore keeps it out of the agents' commits.
 One note:
   {"id", "n", "text", "before", "after", "heading", ["file", "lines", "svg", "rendered"],
+   ["at", "near", "oid", "key", "tip", "diagram", "caption", "cont", "box"] (where it is: panel.js indexSelection()),
    "note", "state", ["answer", "at", "thread", "answered", "noanswer"], "created"}
 state: "open" (not sent yet, the agent left it open, or the owner replied), "sent" (in a message, no
 answer yet), "done". thread: [{"who": "agent"|"owner", "text", "time", ["state", "at"]}], the last
@@ -109,6 +110,18 @@ def _clean(raw):
         if isinstance(lines, list) and len(lines) == 2 and all(isinstance(x, int) for x in lines):
             out["lines"] = lines
         out["svg"], out["rendered"] = bool(raw.get("svg")), bool(raw.get("rendered"))
+    # where it is (proposal 84: agents._placed() checks them when the note is sent)
+    at, near = raw.get("at"), raw.get("near")
+    if isinstance(at, list) and len(at) == 3 and all(isinstance(x, int) and not isinstance(x, bool) for x in at[:2]):
+        out["at"] = [at[0], at[1], str(at[2])[:60]]
+    if isinstance(near, list) and len(near) == 2 and all(isinstance(x, str) for x in near):
+        out["near"] = [near[0][-80:], near[1][:80]]
+    for k, n in (("oid", 200), ("key", 200), ("caption", 600), ("cont", 300), ("box", 200)):
+        if raw.get(k):
+            out[k] = s(k, n)
+    for k in ("tip", "diagram"):
+        if raw.get(k):
+            out[k] = True
     return out
 
 

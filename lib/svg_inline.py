@@ -22,6 +22,8 @@ import os
 import re
 import shutil
 
+import sel_stamp
+
 LIMIT = 300 * 1024          # bigger SVGs (dense scatters) stay <img>; counted without embedded rasters
 FILE_LIMIT = 3 * 1024 * 1024   # (a heatmap's PNG data is bytes the browser fetches either way, not page elements)
 # matplotlib's one block, in either order, with or without spaces (3.3 writes
@@ -141,11 +143,13 @@ def load(src, folder, root, snapshot=None):
     return svg, None
 
 
-def expand(html, folder, root, report=None, snapshot=None, id_prefix=""):
+def expand(html, folder, root, report=None, snapshot=None, id_prefix="", stamp=False):
     """html (str) with its local SVG <img>s inlined; report, if a list, gets (src, why) for each skipped.
     snapshot: a folder of SVG copies from before the latest run (snapshot()); a file found there is
     used instead, so /_review/prev shows the old drawing and the panel marks the redrawn one.
-    id_prefix: put before each diagram's id prefix (inline_one(): "js3-" keeps a script's figures apart)."""
+    id_prefix: put before each diagram's id prefix (inline_one(): "js3-" keeps a script's figures apart).
+    stamp: each diagram's elements get their line in x.svg, and its root the file's version and its id
+    prefix (sel_stamp.py: panel.js sends them with a selection in it)."""
     seen = {}
 
     def one(m):
@@ -159,8 +163,12 @@ def expand(html, folder, root, report=None, snapshot=None, id_prefix=""):
         stem = re.sub(r"\W", "_", os.path.splitext(os.path.basename(src))[0])
         seen[stem] = seen.get(stem, 0) + 1
         prefix = id_prefix + (stem if seen[stem] == 1 else "%s%d" % (stem, seen[stem]))
+        if stamp:       # before for_page(), which drops the prolog and comments (and their lines)
+            svg = sel_stamp.stamp(svg, svg=True)
         svg = for_page(svg, prefix)
         add = {"data-dirai-src": src}   # panel.js: a selection inside it quotes x.svg, not index.html
+        if stamp:       # the ids' prefix, so panel.js gives an element's own id (an id may hold "-")
+            add.update({"data-dirai-prefix": prefix + "-", "data-dirai-v": sel_stamp.version(_local(src, folder, root))})
         alt, width = attr(tag, "alt"), attr(tag, "width")
         if alt:
             add.update({"role": "img", "aria-label": alt})
@@ -195,12 +203,12 @@ def _sized_img(tag, src, folder, root):
     return tag if not w else re.sub(r"^<img\b", '<img width="%s"' % w, tag, flags=re.I)
 
 
-def inline_one(src, folder, root, id_prefix):
+def inline_one(src, folder, root, id_prefix, stamp=False):
     """The <svg> expand() puts for <img src=src> on a page in folder, or None if it stays a picture.
     For figures a page's own script adds after it arrives (/_dirai/svg, web/svg_watch.js)."""
     if not src or re.search(r"[\"'<>&]", src):
         return None
-    out = expand('<img src="%s">' % src, folder, root, id_prefix=id_prefix)
+    out = expand('<img src="%s">' % src, folder, root, id_prefix=id_prefix, stamp=stamp)
     return out if out.startswith("<svg") else None
 
 

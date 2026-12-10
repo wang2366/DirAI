@@ -82,9 +82,13 @@ def run(args, cwd=None, timeout=120, input=None, env=None):
 
 
 def bare_env():
-    """The environment without GitHub tokens or host of the caller's own: gh then reads its own logins."""
-    return {k: v for k, v in os.environ.items() if k not in ("GH_TOKEN", "GITHUB_TOKEN", "GH_HOST",
-                                                              "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN")}
+    """The environment without GitHub tokens or host of the caller's own: gh then reads its own logins.
+    With no session bus, gh's keyring lookup would autolaunch a dbus-daemon that never exits (one per call,
+    thousands over weeks); "disabled:" makes it skip the keyring and read hosts.yml instead."""
+    env = {k: v for k, v in os.environ.items() if k not in ("GH_TOKEN", "GITHUB_TOKEN", "GH_HOST",
+                                                             "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN")}
+    env.setdefault("DBUS_SESSION_BUS_ADDRESS", "disabled:")
+    return env
 
 
 def split_full(full):
