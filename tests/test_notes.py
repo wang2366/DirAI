@@ -444,6 +444,21 @@ class RequestsTest(unittest.TestCase):
         self.assertEqual((new["to"], new["state"], new["note"]), ("b", "draft", "short version"))
         self.assertEqual(self.rv.send_request("a", [new["id"]]), (1, []))
 
+    def test_shared_agent_cant_be_asked(self):
+        """A shared agent (www/shares/…) is read-only, with no chat: no draft to it, and no Send of an old one."""
+        shared = "www/shares/alice/repo/agents/fit"
+        util.write(os.path.join(self.root, shared, "index.html"), "<html><body>fit</body></html>")
+        r = self.ask("a", shared, "x")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("read-only copy", r.stderr)
+        self.assertEqual(self.drafts("a"), [])
+        old, = notes.ask(self.d("b"), ["c"], "x")[0]                             # a draft from before the check
+        notes.update(self.d("b"), lambda n: n["id"] == old["id"], to=shared)
+        n, errors = self.rv.send_request("b", [old["id"]])
+        self.assertEqual(n, 0)
+        self.assertIn("read-only copy", errors[0])
+        self.assertEqual(notes.load(os.path.join(self.root, shared)), [])
+
     def test_removing_a_queued_request_withdraws_it(self):
         self.assertEqual(self.ask("a", "b", "x").returncode, 0)
         self.rv.send_request("a", [self.drafts("a")[0]["id"]])                # b works on a's request

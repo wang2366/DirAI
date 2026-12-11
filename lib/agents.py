@@ -1273,6 +1273,9 @@ class Agents:
             if to == agent or not os.path.isfile(os.path.join(self._adir(to), "index.html")):
                 errors.append("%s isn't an agent of this tree" % to)
                 continue
+            if sticky.not_askable(to):      # a draft from before the check in notes.ask
+                errors.append(sticky.not_askable(to))
+                continue
             mark = {"group": group} if group else {}
             mine_ = lambda n, to=to, link=link: n.get("to") == to and n.get("link") == link
             copy = None

@@ -15,6 +15,7 @@ the owner reads it and sends it, edits it or rejects it. The answer comes back t
 message. Read the agent's page first (dirai_card.py): ask only what it doesn't already answer. One
 request per agent waits at a time. --about: the place on your page it is about; --quote: text it is about.
 --replace: your draft to that agent still waiting for the owner's Send is withdrawn, and this one replaces it.
+A shared agent (a read-only copy under www/, e.g. www/shares/…) has no chat and can't be asked.
 
   python3 dirai_note.py withdraw <n> ["<why>"]
 
