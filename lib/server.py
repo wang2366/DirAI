@@ -77,6 +77,14 @@ HOME_BUTTON = ('<a href="/www/index.html" title="All agents" style="position:fix
                'color:#fff;font:600 14px system-ui;text-decoration:none">&#8962; Home</a>')
 HOME_STYLE = ('position:fixed;left:16px;bottom:%dpx;z-index:99999;padding:%s;border-radius:20px;border:1px solid #888;'
               'background:#1d1d1f;color:#fff;font:600 %dpx system-ui;text-decoration:none')
+# The server's machine and the agent's path, in its own row at the top right of every agent page, above the
+# status bar: in the flow of the page, so it never covers the page, the status bar or the fixed buttons (all at
+# the bottom), and wraps on a narrow window. Its text selects for copying; panel.js skips #dirai-host (no change
+# mark, no Ask / Sticky note pop-up).
+HOST_LABEL = ('<div id="dirai-host" style="display:flex;justify-content:flex-end;margin:0 0 6px">'
+              '<span title="The server this page is on" style="max-width:100%%;padding:2px 8px;border-radius:10px;'
+              'background:#1d1d1fcc;color:#ddd;font:12px/1.5 system-ui;overflow-wrap:anywhere;'
+              '-webkit-user-select:text;user-select:text;cursor:text">%s</span></div>')
 HOST_RE = re.compile(r"[A-Za-z0-9.\-]{1,255}|\[[0-9A-Fa-f:]{2,45}\]")   # a Host header's name, without the port
 
 
@@ -666,10 +674,6 @@ class HtmlOnlyHandler(http.server.SimpleHTTPRequestHandler):
                    '<script src="/_review/agent_tree.js"></script>' + NEWAGENT_TAG % "")
         else:
             tag = home_buttons(self.headers) + SVG_WATCH_TAG
-            where ="%s: %s" % (remotes.machine_name(), ROOT.replace(os.path.expanduser("~"), "~", 1) + ("/" + agent if agent else ""))
-            tag += ('<div title="The server this page is on" style="position:fixed;right:12px;bottom:16px;z-index:99998;'
-                    'padding:2px 8px;border-radius:10px;background:#1d1d1fcc;color:#ddd;font:12px system-ui;'
-                    'pointer-events:none">%s</div>' % htmllib.escape(where))
             if owner and shared:     # only the "From … · read-only" pill (share.js)
                 tag += '<script src="/_review/share.js" data-agent="%s" data-shared="1"></script>' % htmllib.escape(agent)
             elif owner:
@@ -692,10 +696,11 @@ class HtmlOnlyHandler(http.server.SimpleHTTPRequestHandler):
         if path != AGENT_LIST:   # each <img src="x.svg"> sent as the <svg> itself: its text selects (svg_inline.py)
             html = svg_inline.expand(html.decode("utf-8", "surrogateescape"), os.path.dirname(path),
                                      ROOT, stamp=panel).encode("utf-8", "surrogateescape")
-        if path != AGENT_LIST:   # work + job status bar at the top of index.html
+        if path != AGENT_LIST:   # the server's name and path, then the work + job status bar, at the top of index.html
             # "Working on" quotes the owner's chat message: owner only
             work = AGENTS.working(agent) if owner else None
-            status = slurm.status_bar(os.path.dirname(path), work).encode()
+            where = "%s: %s" % (remotes.machine_name(), ROOT.replace(os.path.expanduser("~"), "~", 1) + ("/" + agent if agent else ""))
+            status = (HOST_LABEL % htmllib.escape(where) + slurm.status_bar(os.path.dirname(path), work)).encode()
             m = re.search(rb"<body[^>]*>", html, re.I)
             j = m.end() if m else 0
             html = html[:j] + status + html[j:]
