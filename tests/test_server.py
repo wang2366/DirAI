@@ -119,6 +119,33 @@ class Server(unittest.TestCase):
         self.assertEqual((code, headers["Content-Type"], headers["Cache-Control"]),
                          (200, "text/css; charset=utf-8", "no-cache"))
 
+    def test_index_css_linked_unless_own_style(self):
+        """The shared index.css is linked unless the page has a <style> element of its own; the text
+        "<style>" in a script, a comment, an inline <svg> (Mermaid) or a <template> doesn't count."""
+        css = "/_dirai/index.css"
+        pages = {
+            "st_plain": ("<p>x</p>", True),
+            "st_own": ("<style>p{color:red}</style><p>x</p>", False),
+            "st_own_attr": ('<style media="screen">p{}</style><p>x</p>', False),
+            "st_script": ("<script>// Mermaid's own <style> inside the <svg>\nvar a = '<style>';</script><p>x</p>",
+                          True),
+            "st_comment": ("<!-- an old <style> block was here --><p>x</p>", True),
+            "st_svg": ('<svg viewBox="0 0 9 9"><style>text{fill:red}</style><text>t</text></svg>', True),
+            "st_template": ("<template><style>p{}</style></template><p>x</p>", True),
+            "st_after_script": ("<script>var s = '<style>';</script><style>p{}</style>", False),
+        }
+        for name, (body, linked) in pages.items():
+            util.write(os.path.join(self.root, name, "index.html"),
+                       "<html><head><title>t</title></head><body>%s</body></html>" % body)
+        try:
+            for name, (_, linked) in pages.items():
+                for owner in (False, True):
+                    with self.subTest(page=name, owner=owner):
+                        self.assertEqual(css in self.get("/%s/" % name, owner), linked)
+        finally:
+            for name in pages:
+                shutil.rmtree(os.path.join(self.root, name))
+
     def test_api_needs_owner(self):
         self.assertEqual(self.get_raw("/_review/all")[0], 404)
         self.assertEqual(self.get_raw("/_review/panel.js")[0], 404)
