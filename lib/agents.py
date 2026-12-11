@@ -408,6 +408,13 @@ LOGIN_RECHECK_S = 30
 LIMIT_REASON = "Claude usage limit hit"
 LIMIT_FIRST_RECHECK_S = 65
 LIMIT_RECHECK_S = 300
+# No usable reading (expired login token, 429, API-key login): nothing would end such a hold before the stated
+# time, and while held no Claude run renews the token. So while the reading fails, look again every
+# LIMIT_ERROR_RECHECK_S (cheap: claude_usage keeps the error, but re-reads as soon as the login file changes,
+# e.g. after `claude` once), and LIMIT_PROBE_S after the refusal (or the last release) send the held message
+# anyway as the probe: Claude Code renews the token as it starts, a refused run costs no tokens and is held again.
+LIMIT_ERROR_RECHECK_S = 30
+LIMIT_PROBE_S = 600
 # Held by the owner's pause level (hold_reason USAGE_REASON, from claude_usage.pause_until()): the window
 # may reset before the reset time it showed (reset by Anthropic, another account). While held, every
 # USAGE_RECHECK_S and at each new message, a fresh reading (no error, not stale) replaces the hold with
@@ -495,7 +502,8 @@ class Agents:
         self.hold_until = 0     # no Claude run starts before this (usage limit, login)
         self.hold_reason = ""
         self.limit_hit_at = 0       # when Claude last refused for its usage limit (readings before don't count)
-        self.limit_released_at = 0  # when a usage reading last ended such a hold early
+        self.limit_released_at = 0  # when a usage reading (or a probe) last ended such a hold early
+        self.limit_no_reading = False   # the last reading while held for the limit failed (LIMIT_ERROR_RECHECK_S)
         self.codex_hold_until = 0  # no Codex run starts before this (Codex refused for its limit)
         self.codex_hold_reason = ""
         self.engine_seen = None     # the machine's engine at the last queue check (another tree's server may switch it)
@@ -1927,15 +1935,21 @@ class Agents:
 
     def _recheck_limit(self):
         """Held because Claude refused for its usage limit: end the hold if a usage reading taken after
-        the refusal shows the limit lifted (LIMIT_REASON). The held message then confirms it."""
+        the refusal shows the limit lifted (LIMIT_REASON). The held message then confirms it. With no
+        usable reading, end it LIMIT_PROBE_S after the refusal or the last release: the held message is
+        the probe (it renews Claude Code's token; a refusal holds it again)."""
         if time.time() - self.limit_released_at < LIMIT_RECHECK_S:
             return
         u = claude_usage.usage()
         with self.lock:
-            if (self.hold_reason.startswith(LIMIT_REASON) and self.hold_until > time.time()
-                    and limit_lifted(u, self.limit_hit_at)):
+            now = time.time()
+            self.limit_no_reading = bool(u.get("error"))
+            if not (self.hold_reason.startswith(LIMIT_REASON) and self.hold_until > now):
+                return
+            if limit_lifted(u, self.limit_hit_at) or (
+                    self.limit_no_reading and now - max(self.limit_hit_at, self.limit_released_at) >= LIMIT_PROBE_S):
                 self.hold_until, self.hold_reason = 0, ""
-                self.limit_released_at = time.time()
+                self.limit_released_at = now
 
     def _recheck_usage_hold(self):
         """Held by the pause level (USAGE_REASON): replace the hold with what a fresh reading gives now
@@ -1953,7 +1967,8 @@ class Agents:
         """Seconds until the next usage reading while held for a limit hit; caller holds the lock."""
         now = time.time()
         first = self.limit_hit_at + LIMIT_FIRST_RECHECK_S
-        at = max(first if first > now else now + LIMIT_RECHECK_S, self.limit_released_at + LIMIT_RECHECK_S)
+        step = LIMIT_ERROR_RECHECK_S if self.limit_no_reading else LIMIT_RECHECK_S
+        at = max(first if first > now else now + step, self.limit_released_at + LIMIT_RECHECK_S)
         return max(1, at - now)
 
     def _recheck_genai(self):
