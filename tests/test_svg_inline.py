@@ -185,8 +185,12 @@ class ServerInlines(unittest.TestCase):
         for owner in (False, True):
             body = self.get("/p/", owner)
             self.assertNotIn('<img src="d.svg"', body)
-            self.assertIn('data-dirai-src="d.svg" role="img" aria-label="A d"', body)
+            self.assertRegex(body, r'data-dirai-src="d\.svg" (data-dirai-prefix="d-" data-dirai-v="\d+-\d+" )?'
+                                   r'role="img" aria-label="A d"')
             self.assertIn("hello diagram</text>", body)
+            # the owner's page: line stamps in the diagram, with x.svg's lines (sel_stamp.py)
+            self.assertEqual('<text data-dirai-l="7"' in body, owner)
+            self.assertEqual('data-dirai-prefix="d-"' in body, owner)
             self.assertIn("/_dirai/index.css", body)      # the shared style is still linked
         with open(os.path.join(self.root, "p", "index.html")) as f:
             self.assertEqual(f.read(), self.page)        # the file on disk keeps its <img>

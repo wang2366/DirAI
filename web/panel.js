@@ -1,6 +1,7 @@
 // The agent's panel, which server.py adds to every index.html it serves (owner only).
 (function () {
   const AGENT = document.currentScript.dataset.agent;
+  let pageV = document.currentScript.dataset.v || "";   // index.html's version when sent: its line stamps hold while it matches
   const api = (path, body) => fetch("/_review/" + path, body === undefined ? {} : {
     method: "POST", headers: {"Content-Type": "application/json", "X-Review": "1"},
     body: JSON.stringify(Object.assign({agent: AGENT}, body)),
@@ -839,8 +840,10 @@
   const SKIP = "#dirai-status,[id^=rv-],[id^=na-],.rv-removed,.rv-del,.dirai-colls,script,style";   // .dirai-colls: added by the server
   const sig = el => el.tagName + "|" + (/^(IMG|VIDEO|IFRAME)$/.test(el.tagName) ? el.getAttribute("src")
     // a diagram (inlined by the server): all of it, so a redraw with the same labels is marked too
-    : el.tagName === "SVG" || el.tagName === "svg" ? [...el.attributes].filter(a => a.name !== "class")
-      .map(a => a.name + "=" + a.value).join(" ") + ">" + el.innerHTML
+    // (without the line stamps and version the server writes on the owner's page, not on the old copy:
+    // sel_stamp.py; an edit above a diagram moves its lines, which isn't a change of the diagram)
+    : el.tagName === "SVG" || el.tagName === "svg" ? [...el.attributes].filter(a => a.name !== "class" && !/^data-dirai-(l|v|prefix)$/.test(a.name))
+      .map(a => a.name + "=" + a.value).join(" ") + ">" + el.innerHTML.replace(/ data-dirai-l="\d+"/g, "")
     : textSig(el));
   // A block's text, with math compared by its TeX source. The page has its math typeset by KaTeX (whose
   // text is MathML + TeX + glyphs) while the old copy is never rendered (still $..$), so an unchanged
@@ -1161,13 +1164,14 @@
     if (busyInPage()) return updateTimer = setTimeout(updatePage, 3000);   // after they stop
     fetchPage().then(doc => {
       if (!doc) return;
-      const key = pageKey(doc);
-      if (key === pageSeen) return;   // index.html didn't change: nothing happens
+      const key = pageKey(doc), ps = doc.querySelector('script[src="/_review/panel.js"][data-v]');
+      if (key === pageSeen) return ps && (pageV = ps.dataset.v);   // index.html didn't change: nothing happens (same lines)
+      const newV = ps ? ps.dataset.v : "";
       if (busyInPage()) return updateTimer = setTimeout(updatePage, 3000);
       const own = [...doc.querySelectorAll("script")].every(ownScript) && [...document.querySelectorAll("script")].every(ownScript);
       if (!own) return $("rv-text").value.trim() ? toast("Page updated", "Reload", keepOpenReload) : keepOpenReload();
       try { swap(doc); } catch (e) { return keepOpenReload(); }
-      pageSeen = key;
+      pageSeen = key, pageV = newV;
       toast("Page updated", "Show changes", () => {
         if (document.body.classList.contains("rv-nohl")) $("rv-hl").click();
         changeAt = -1;
@@ -1233,9 +1237,11 @@
     if (!text) return null;
     const cut = text.length > SEL_MAX;
     if (cut) text = text.slice(0, SEL_MAX);
+    // a chart's hover panel sits at the end of <body>: placed at the figure it belongs to (data-dirai-for)
+    const tip = node(r.startContainer).closest("[data-dirai-for]"), tipFig = tip && document.getElementById(tip.dataset.diraiFor);
     let heading = "";
     document.querySelectorAll("h1,h2,h3,h4,h5,h6").forEach(h => {
-      if (!h.closest(SKIP) && h.compareDocumentPosition(r.startContainer) & Node.DOCUMENT_POSITION_FOLLOWING)
+      if (!h.closest(SKIP) && h.compareDocumentPosition(tipFig || r.startContainer) & Node.DOCUMENT_POSITION_FOLLOWING)
         heading = h.textContent.replace(/\s+/g, " ").trim().slice(0, 200);
     });
     const line = n => node(n).closest("#dirai-files [data-line]");
@@ -1256,8 +1262,53 @@
     }
     // in a diagram the server put inline (svg_inline.py): the file it came from, whose lines the agent gets
     const fig = node(r.startContainer).closest("svg[data-dirai-src]");
-    if (fig) return {text, heading, file: fig.getAttribute("data-dirai-src"), svg: true, cut, rect: r.getBoundingClientRect()};
-    return {text, heading, cut, rect: r.getBoundingClientRect()};
+    const where = Object.assign({text, heading, cut, rect: r.getBoundingClientRect()}, placeOf(r, tip, tipFig));
+    return fig ? Object.assign(where, {file: fig.getAttribute("data-dirai-src"), svg: true}) : where;
+  }
+  // Where in its source a selection on the page is (proposal 84), so the server needn't search the whole
+  // page for its text: at: [line of the element it starts in, line of the next element after the one it
+  // ends in (0: none), the file's version] from the server's line stamps (sel_stamp.py; in an inline
+  // diagram, lines of its x.svg); oid: the nearest element id; key (+ tip): a chart node's id (Mermaid
+  // data-id, or a script's data-dirai-key) and whether it is the node's hover panel; caption: its
+  // figure's caption (the files that draw it); cont: the other source it runs into; diagram: in an
+  // <svg> written in index.html or drawn by a script; box: the id of what holds that svg (sticky notes).
+  const srcOf = el => el.closest("svg[data-dirai-src]");
+  const outerSvg = el => { let s = el.closest("svg"), p; while (s && s.parentElement && (p = s.parentElement.closest("svg"))) s = p; return s; };
+  const stampOf = el => { const s = el.getAttribute("data-dirai-l"); return s === null ? null : +s; };
+  function placeOf(r, tip, tipFig) {
+    const node = n => n.nodeType === 1 ? n : n.parentElement;
+    const el0 = node(r.startContainer), el1 = node(r.endContainer), box = srcOf(el0), out = {};
+    const a = el0.closest("[data-dirai-l]"), b = el1.closest("[data-dirai-l]");
+    const v = box ? box.getAttribute("data-dirai-v") : pageV;
+    if (a && v && srcOf(a) === box) {
+      const end = b && srcOf(b) === box ? b : a;
+      let lmax = 0;
+      for (const x of (box || document.body).querySelectorAll("[data-dirai-l]")) {
+        const p = end.compareDocumentPosition(x);
+        if (p & Node.DOCUMENT_POSITION_FOLLOWING && !(p & Node.DOCUMENT_POSITION_CONTAINED_BY) && srcOf(x) === box) { lmax = stampOf(x); break; }
+      }
+      out.at = [stampOf(a), lmax, v];
+      if (b && srcOf(b) !== box) out.cont = srcOf(b) ? srcOf(b).getAttribute("data-dirai-src") : "index.html";
+    }
+    const svg = outerSvg(el0), keyEl = tip || el0.closest("[data-dirai-key]") || (svg && el0.closest("[data-id]"));
+    if (keyEl && (keyEl === tip || keyEl.hasAttribute("data-dirai-key") || svg && svg.contains(keyEl))) {
+      out.key = (keyEl.dataset.diraiKey || keyEl.dataset.id || "").slice(0, 200);
+      if (tip) out.tip = true;
+    }
+    if (!out.key) for (let e = el0; e && e !== document.body; e = e.parentElement) {
+      if (!e.id || e.matches(SKIP)) continue;
+      const p = (e.closest("svg[data-dirai-prefix]") || e).getAttribute("data-dirai-prefix");
+      out.oid = (p && e.id.startsWith(p) ? e.id.slice(p.length) : e.id).slice(0, 200);
+      break;
+    }
+    if (svg && !box) {
+      out.diagram = true;
+      const hold = svg.parentElement && svg.parentElement.closest("[id]");
+      if (hold && !hold.matches(SKIP)) out.box = hold.id;
+    }
+    const f = (tipFig || el0).closest("figure"), cap = f && f.querySelector("figcaption");
+    if (cap) out.caption = cap.textContent.replace(/\s+/g, " ").trim().slice(0, 600);
+    return out;
   }
   function onSelect() {
     const sel = indexSelection(), ask = $("rv-ask"), add = $("rv-addnote");
@@ -1295,6 +1346,10 @@
   // requests between agents (proposal 77) are notes too, but not on the page's text: the Requests bar has them
   const isReq = n => !!(n.to || n.from);
   const pageNotes = () => noteList.filter(n => !isReq(n));
+  // drawn in the page's text, or in a diagram (drawSvgNote: one the server put inline, or one in index.html
+  // or drawn by a script, held by the element n.box); the others (in a file of the Files section) are listed only
+  const onText = n => !n.file && !n.box && !isReq(n);
+  const inDiagram = n => !isReq(n) && (n.file ? !!n.svg : !!n.box);
   const NOTE_CTX = 32;   // characters (whitespace removed) of page text kept before and after a note's text
   const squash = s => s.replace(/\s+/g, "");
   // compared without case: a selection holds text as shown, which CSS may have capitalised (text-transform)
@@ -1313,16 +1368,36 @@
     }
     return {str, nodes, offs};
   }
-  // the page text just before and after the current selection, to tell copies of the same phrase apart
+  // the page text just before and after the current selection, to tell copies of the same phrase apart:
+  // before/after (whitespace removed) for findNote() and the server, near (as shown) for the agent to read.
+  // Read from the same text findNote() later searches: pageText()'s, or in a diagram, the diagram's
+  // (drawSvgNote()); never the text of a <script> or <style> (a Range's toString() has it).
+  const NOTE_NEAR = 80;
   function noteContext() {
     const s = window.getSelection();
     if (!s || !s.rangeCount) return {};
-    const r = s.getRangeAt(0), a = document.createRange(), b = document.createRange();
+    const r = s.getRangeAt(0), el = r.startContainer.nodeType === 1 ? r.startContainer : r.startContainer.parentElement;
+    const root = el && outerSvg(el), skip = root ? "script,style,.rv-svgpin" : NOTE_SKIP;
+    let bf = "", af = "";
+    const w = document.createTreeWalker(root || document.body, NodeFilter.SHOW_TEXT, {acceptNode: n =>
+      n.parentElement && !n.parentElement.closest(skip) ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_REJECT});
     try {
-      a.setStart(document.body, 0), a.setEnd(r.startContainer, r.startOffset);
-      b.setStart(r.endContainer, r.endOffset), b.setEnd(document.body, document.body.childNodes.length);
+      while (w.nextNode()) {
+        const t = w.currentNode;
+        if (t === r.startContainer || t === r.endContainer) {
+          if (t === r.startContainer) bf += t.data.slice(0, r.startOffset);
+          if (t === r.endContainer) af += t.data.slice(r.endOffset);
+          continue;
+        }
+        const p = r.comparePoint(t, 0);
+        if (p < 0) bf += t.data; else if (p > 0) af += t.data;
+        if (bf.length > 4000) bf = bf.slice(-1000);
+        if (af.length > 1000) break;
+      }
     } catch (e) { return {}; }
-    return {before: squash(a.toString()).slice(-NOTE_CTX), after: squash(b.toString()).slice(0, NOTE_CTX)};
+    const one = x => x.replace(/\s+/g, " ");
+    return {before: squash(bf).slice(-NOTE_CTX), after: squash(af).slice(0, NOTE_CTX),
+            near: [one(bf).slice(-NOTE_NEAR).trimStart(), one(af).slice(0, NOTE_NEAR).trimEnd()]};
   }
   // [start, end) of note n in the page text: the copy whose neighbours match best; null if gone.
   // A selection's text can lack page text in between (a code table's line numbers with user-select:none,
@@ -1405,16 +1480,27 @@
   // A note on a diagram the server put inline (svg_inline.py): no <mark> in SVG, so its words go in a
   // <tspan> with a highlight (a stroke under the letters), and a numbered badge goes after their <text>.
   // The diagram's text stays the same. False if the text isn't there.
+  // A note on an <svg> written in index.html or drawn by the page's script (a Mermaid chart, n.box: the id
+  // of what holds it) is drawn the same way; its words in HTML (a Mermaid label in a <foreignObject>)
+  // get a <mark>, as on the page.
   function drawSvgNote(n) {
-    const fig = [...document.querySelectorAll("svg[data-dirai-src]")].find(s => s.getAttribute("data-dirai-src") === n.file);
-    if (!fig) return false;
+    let figs;
+    if (n.file) figs = [...document.querySelectorAll("svg[data-dirai-src]")].filter(s => s.getAttribute("data-dirai-src") === n.file).slice(0, 1);
+    else {
+      const hold = n.box && document.getElementById(n.box);
+      figs = !hold ? [] : hold.matches("svg") ? [hold] : [...hold.querySelectorAll("svg")].filter(s => !s.parentElement.closest("svg"));
+    }
+    if (!figs.length) return false;
     const nodes = [], offs = [];
     let str = "";
-    const w = document.createTreeWalker(fig, NodeFilter.SHOW_TEXT);
-    while (w.nextNode()) {
-      const t = w.currentNode;
-      for (let i = 0; i < t.data.length; i++) if (!/\s/.test(t.data[i])) str += lower1(t.data[i]), nodes.push(t), offs.push(i);
-    }
+    figs.forEach(fig => {
+      const w = document.createTreeWalker(fig, NodeFilter.SHOW_TEXT, {acceptNode: t =>
+        t.parentElement && !t.parentElement.closest("script,style,.rv-svgpin") ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_REJECT});
+      while (w.nextNode()) {
+        const t = w.currentNode;
+        for (let i = 0; i < t.data.length; i++) if (!/\s/.test(t.data[i])) str += lower1(t.data[i]), nodes.push(t), offs.push(i);
+      }
+    });
     const at = findNote({str, nodes, offs}, n);
     if (!at) return false;
     // the note's part of each text node in a <tspan> (no x/y: the text is laid out as before)
@@ -1426,13 +1512,19 @@
     parts.forEach(([x, y], t) => {
       const mid = x > 0 ? t.splitText(x) : t;
       if (y - x + 1 < mid.data.length) mid.splitText(y - x + 1);
-      const el = document.createElementNS("http://www.w3.org/2000/svg", "tspan");
-      el.setAttribute("class", "rv-svgnote " + n.state + (n.noanswer ? " noanswer" : ""));
+      const html = mid.parentElement.namespaceURI !== "http://www.w3.org/2000/svg";
+      const el = html ? document.createElement("mark") : document.createElementNS("http://www.w3.org/2000/svg", "tspan");
+      el.setAttribute("class", (html ? "rv-note " : "rv-svgnote ") + n.state + (n.noanswer ? " noanswer" : ""));
       el.dataset.note = n.id;
       mid.replaceWith(el), el.appendChild(mid);
       els.push(el);
     });
     const last = els[els.length - 1];
+    if (last.tagName === "MARK") {   // numbered as on the page
+      last.classList.add("rv-nend");
+      last.dataset.n = n.n;
+      return true;
+    }
     try {
       const b = (last.closest("text") || last).getBBox(), NS = "http://www.w3.org/2000/svg", g = document.createElementNS(NS, "g");
       g.setAttribute("class", "rv-svgpin " + n.state + (n.noanswer ? " noanswer" : ""));
@@ -1450,7 +1542,7 @@
   function drawNotes() {
     undrawNotes();
     moved = new Set();
-    const onPage = noteList.filter(n => !n.file && !isReq(n));
+    const onPage = noteList.filter(onText);
     if (onPage.length) {
       // found on one reading of the page text, then wrapped from the last on the page to the first, so
       // splitting a text node leaves the offsets before it right; a note overlapping one already wrapped
@@ -1469,7 +1561,7 @@
       // the moved ones: a pin each, the page text read again after each (a pin splits a text node)
       noteList.filter(n => moved.has(n.id)).forEach(n => { const p = notePlace(pageText(), n); if (p) pinNote(p, n); });
     }
-    noteList.filter(n => n.svg && n.file).forEach(n => drawSvgNote(n) || moved.add(n.id));
+    noteList.filter(inDiagram).forEach(n => drawSvgNote(n) || moved.add(n.id));
     drawNoteList();
     renderRequests();
     if (noteObs) noteObs.takeRecords();   // the marks just drawn (and the change highlights before them) aren't page changes
@@ -1480,11 +1572,11 @@
   // yet, or whose mark went with the old nodes, is drawn again.
   let pageLen = 0, noteTimer = null;
   const noteObs = window.MutationObserver ? new MutationObserver(recs => {
-    if (!noteList.some(n => !n.file && !isReq(n))) return;
+    if (!noteList.some(n => onText(n) || inDiagram(n))) return;   // (a figure svg_watch.js or a chart's script adds late)
     if (!recs.some(r => { const el = r.target.nodeType === 1 ? r.target : r.target.parentElement; return el && !el.closest(SKIP + ",#rv-notepop"); })) return;
     clearTimeout(noteTimer);
     noteTimer = setTimeout(() => {
-      const lost = noteList.some(n => !n.file && !isReq(n) && !moved.has(n.id) && !document.querySelector(`mark.rv-note[data-note="${CSS.escape(n.id)}"]`));
+      const lost = noteList.some(n => (onText(n) || inDiagram(n)) && !moved.has(n.id) && !noteMark(n.id));
       if (lost || moved.size && document.body.textContent.length !== pageLen) drawNotes();
     }, 300);
   }) : null;
@@ -1518,6 +1610,9 @@
     if (r.error) alert(r.error);
     if (r.notes) renderNotes(r.notes);
   });
+  // what a note keeps of its selection (notes.py _clean)
+  const NOTE_FIELDS = ["text", "heading", "file", "lines", "svg", "rendered", "before", "after", "near", "at", "oid", "key",
+                       "tip", "diagram", "caption", "cont", "box"];
   $("rv-addnote").onmousedown = e => e.preventDefault();   // keep the selection
   $("rv-addnote").onclick = () => {
     const sel = $("rv-addnote").sel;
@@ -1526,8 +1621,7 @@
     if (pinned === sel) pin(null);   // the panel was open: it is a note, not a selection for this message
     noteEditor(`New sticky note on “${noteQuote(sel, 60)}”`, "", {left: sel.rect.left + scrollX, top: sel.rect.bottom + scrollY + 6}, note => {
       window.getSelection().removeAllRanges();
-      noteApi({op: "add", note: {text: sel.text, heading: sel.heading, file: sel.file, lines: sel.lines, svg: sel.svg,
-        rendered: sel.rendered, before: sel.before, after: sel.after, note}});
+      noteApi({op: "add", note: Object.assign(Object.fromEntries(NOTE_FIELDS.filter(k => sel[k] !== undefined).map(k => [k, sel[k]])), {note})});
     });
   };
   // The note typed in a box in the note's pop-up, where the text is (no browser dialog): Save or

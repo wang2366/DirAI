@@ -43,6 +43,7 @@ import colleague_search
 import colleagues
 import remotes
 import self_update
+import sel_stamp
 import shares
 import svg_inline
 
@@ -279,7 +280,7 @@ class HtmlOnlyHandler(http.server.SimpleHTTPRequestHandler):
         if not n.isdigit() or not in_root(path):
             return self.send_error(404)
         folder, name = os.path.split(path)
-        svg = svg_inline.inline_one(name, folder, ROOT, "js%s-" % n)
+        svg = svg_inline.inline_one(name, folder, ROOT, "js%s-" % n, stamp=True)   # (sel_stamp.py)
         if svg is None:
             return self.send_error(404)
         self.send_body(svg.encode("utf-8", "surrogateescape"), "image/svg+xml; charset=utf-8", "no-cache")
@@ -645,13 +646,17 @@ class HtmlOnlyHandler(http.server.SimpleHTTPRequestHandler):
     def send_index(self, path):
         """index.html plus a Home button and the Colleagues row in its card (every visitor), and the
         chat panel (owner only)."""
+        version = sel_stamp.version(path)     # before reading: a later edit makes the stamps count as stale
         with open(path, "rb") as f:
             html = f.read()
         owner = self.is_owner()
         agent = os.path.relpath(os.path.dirname(path), ROOT)
         agent = "" if agent == "." else agent
         shared = (agent + "/").startswith(SHARED)     # someone else's agent (www/shares/): no chat, no Undo
-        if owner and path != AGENT_LIST and not shared:   # where the latest run's changed blocks start: their Undo buttons
+        panel = owner and path != AGENT_LIST and not shared
+        if panel:   # each element's source line, for a selection in it (sel_stamp.py; no newline added)
+            html = sel_stamp.stamp(html.decode("utf-8", "surrogateescape")).encode("utf-8", "surrogateescape")
+        if panel:   # where the latest run's changed blocks start: their Undo buttons
             html = AGENTS.page_marks(agent, html)
         if path == AGENT_LIST:
             if not owner:
@@ -672,7 +677,7 @@ class HtmlOnlyHandler(http.server.SimpleHTTPRequestHandler):
                 tag += '<script src="/_review/share.js" data-agent="%s"></script>' % attr     # the Share pill
                 tag += TAB_ALERT_TAG
                 tag += '<script src="/_review/files.js" data-agent="%s"></script>' % attr   # its folder, at the end
-                tag += '<script src="/_review/panel.js" data-agent="%s"></script>' % attr
+                tag += '<script src="/_review/panel.js" data-agent="%s" data-v="%s"></script>' % (attr, version)
                 tag += NEWAGENT_TAG % attr
         tag = tag.encode()
         i = html.lower().rfind(b"</body>")
@@ -686,7 +691,7 @@ class HtmlOnlyHandler(http.server.SimpleHTTPRequestHandler):
             html = html[:j] + INDEX_CSS_TAG + html[j:]
         if path != AGENT_LIST:   # each <img src="x.svg"> sent as the <svg> itself: its text selects (svg_inline.py)
             html = svg_inline.expand(html.decode("utf-8", "surrogateescape"), os.path.dirname(path),
-                                     ROOT).encode("utf-8", "surrogateescape")
+                                     ROOT, stamp=panel).encode("utf-8", "surrogateescape")
         if path != AGENT_LIST:   # work + job status bar at the top of index.html
             # "Working on" quotes the owner's chat message: owner only
             work = AGENTS.working(agent) if owner else None

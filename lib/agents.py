@@ -52,8 +52,10 @@ from agent_permissions import (ALWAYS_DENY, DEFAULT_ALLOW, SCRIPT_HINT, always_d
                                 describe_denial, extra_dirs, folder_covers, is_heredoc, keepable, mcp_config, path_grants,
                                 request_denial, shared_grants, split_command, unusable)
 from agent_prompts import (ANSWERS_PROMPT, APPROVAL, CARD_FIX, GIT_PROMPT, JOB_REQUESTS_NOTE, LIMIT_RETRY, LONG_WORK, NEW_CHAT_MARK, NOTE_CMD, NOTES_FIX, QUEUED_PROMPT, SEL_MAX,
-                            STARTER_INDEX, SYSTEM_PROMPT, fresh_prompt, notes_prompt, selection_lines, selection_prompt)
+                            STARTER_INDEX, SYSTEM_PROMPT, caption_files, chart_line, fresh_prompt, literal_lines, notes_prompt,
+                            selection_lines, selection_prompt)
 import notes as sticky
+import sel_stamp
 
 KEY_FILE = dirai_config.KEY_FILE
 # No background work outside the tracked kinds: scripts/bg_guard.py refuses nohup, setsid, "&",
@@ -1049,8 +1051,7 @@ class Agents:
         if md and selection.get("svg"):   # in a diagram the server put inline (svg_inline.py): its lines in x.svg
             path = agent_files.file_path(os.path.join(self.root, agent), md, any_type=True)
             if path is not None and md.lower().endswith(".svg"):
-                return {"text": selection["text"][:SEL_MAX], "heading": selection.get("heading", "")[:200],
-                        "lines": selection_lines(path, selection["text"]), "file": md, "svg": True}
+                return self._placed(agent, selection, path, {"file": md, "svg": True})
             md = None    # not a file of its folder (e.g. ../other/x.svg): placed by its heading only
         if md:
             path = agent_files.file_path(os.path.join(self.root, agent), md)
@@ -1061,9 +1062,53 @@ class Agents:
             else:
                 lines = agent_files.selected_lines(path, selection.get("lines"))
         else:
-            lines = selection_lines(os.path.join(self.root, agent, "index.html"), selection["text"])
+            return self._placed(agent, selection, os.path.join(self.root, agent, "index.html"), {})
         return dict({"text": selection["text"][:SEL_MAX], "heading": selection.get("heading", "")[:200],
                      "lines": lines}, **({"file": md} if md else {}))
+
+    def _placed(self, agent, selection, path, out):
+        """_selection() of text in index.html or in an inline diagram's x.svg (path): its lines found from
+        the page's line stamps and the text around it (proposal 84), the nearest element id, the figure's
+        caption, and for a diagram or chart where its text is in the files that caption names."""
+        g = lambda k, n: str(selection.get(k) or "")[:n]
+        text = selection["text"][:SEL_MAX]
+        at = selection.get("at")    # [l, lmax, version]: used only while the file is as the page showed it
+        if not (isinstance(at, list) and len(at) == 3 and all(isinstance(x, int) and not isinstance(x, bool)
+                                                              for x in at[:2]) and at[2] == sel_stamp.version(path)):
+            at = None
+        out = dict(out, text=text, heading=g("heading", 200),
+                   lines=selection_lines(path, text, g("before", 40), g("after", 40), at and at[:2]))
+        near = selection.get("near")
+        if isinstance(near, list) and len(near) == 2 and all(isinstance(x, str) for x in near):
+            out["near"] = [near[0][-80:], near[1][:80]]
+        for k, n in (("oid", 200), ("caption", 600), ("cont", 300)):
+            if g(k, n).strip():
+                out[k] = g(k, n).strip()
+        key = g("key", 200).strip()
+        if selection.get("diagram") or key:
+            out["diagram" if not key else "chart"] = True
+        files = caption_files(os.path.join(self.root, agent), out.get("caption")) if out.get("caption") else []
+        found, hit = [], set()
+        if key:     # a node of a chart a script draws (Mermaid data-id, or data-dirai-key): its line in the source
+            for name, p in files:
+                n = chart_line(p, key, tip=bool(selection.get("tip")))
+                if n:
+                    found.append("%s line %d: where %s %s is %s." % (name, n, "edge" if re.match(r"L[_-]", key) else "node",
+                                 key, "described (its hover panel)" if selection.get("tip") else "defined"))
+                    hit.add(name)
+                    break
+        label = text.strip()
+        if (out.get("svg") or out.get("diagram") or key) and 2 <= len(label) <= 100 and "\n" not in label:
+            for name, p in files:     # the label as written in the script that draws it (only when it is there once)
+                ls = [] if name in hit else literal_lines(p, label)
+                if len(ls) == 1:
+                    found.append("%s line %d holds this text." % (name, ls[0]))
+                elif ls:
+                    found.append("%s has this text on %d lines (%s)." % (name, len(ls), ", ".join(map(str, ls[:8]))
+                                                                          + (", ..." if len(ls) > 8 else "")))
+        if found:
+            out["found"] = found
+        return out
 
     def _notes(self, agent, ids, message):
         """The sticky notes ids (notes.py) that can go, marked sent, as (prompt quoting them with message,
