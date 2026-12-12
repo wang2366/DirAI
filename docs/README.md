@@ -104,6 +104,12 @@ and clusters, with Claude Code, Codex or local models.
 | `<tree>/www/` | generated, gitignored: agent list, threads (`agents.json`), favorites, `before_run/`, logs, `dirai.json`, `shares.json` and `shares/` (clones of shared agent repos) |
 | `~/.config/dirai/` | per user: owner key, Claude usage reading, list of trees, link to `AGENT_RULE.md`, `share_account.json` (Share as) |
 
+An agent's state is keyed by its path, so don't `mv` its folder: use **Move…** in its panel (or
+`DirAI mv OLD NEW` with the server stopped). It carries the chat, session, grants and the agents inside
+it, renames the references other agents hold, copies the Claude transcripts to the new folder's
+`~/.claude/projects/` entry (the old copy goes after the first run there that replies), and rewrites
+the links between pages. Not while a run or a job is going there, and only within one file system.
+
 `www/dirai.json` (all keys optional except `port`):
 
 ```json
