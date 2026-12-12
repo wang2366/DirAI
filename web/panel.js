@@ -1979,21 +1979,31 @@
     const key = JSON.stringify(teamView);
     if (key === drawTeam.shown) return;
     drawTeam.shown = key;
-    // P3: columns 110 px apart, so an edge's label fits between them; room on the right for same-hop curves
-    const W = 210, H = 46, CW = 320, RH = 62, cols = {}, pos = {};
+    // Vertical: this agent on top, each hop a row below it (at most PER agents a line, centred); an edge runs from
+    // a box's bottom to the lower box's top, its label just above the lower box; same-row edges curve below
+    const W = 170, H = 64, GX = 20, RV = H + 64, LM = 64, PER = 5, cols = {}, pos = {}, hopAt = [];
     teamView.nodes.forEach(n => (cols[n.hops] = cols[n.hops] || []).push(n));
-    const hopsList = Object.keys(cols).map(Number), rows = Math.max(...Object.values(cols).map(c => c.length));
-    Object.values(cols).forEach(c => c.forEach((n, i) => pos[n.path] = {x: 10 + n.hops * CW, y: 24 + i * RH}));
-    const w = 20 + Math.max(...hopsList) * CW + W + 110, h = 30 + rows * RH;
+    const hopsList = Object.keys(cols).map(Number).sort((a, b) => a - b);
+    const per = Math.min(PER, Math.max(...Object.values(cols).map(c => c.length))), full = per * (W + GX) - GX;
+    let line = 0;
+    hopsList.forEach(k => {
+      for (let s = 0; s < cols[k].length; s += PER, line++) {
+        const part = cols[k].slice(s, s + PER), y = 10 + line * RV, x0 = LM + (full - (part.length * (W + GX) - GX)) / 2;
+        part.forEach((n, i) => pos[n.path] = {x: x0 + i * (W + GX), y});
+        if (!s) hopAt.push([k, y]);
+      }
+    });
+    const w = LM + full + 10, h = 10 + (line - 1) * RV + H + 46;
     let svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" font-family="system-ui,sans-serif">` +
-      hopsList.map(k => `<text x="${10 + k * CW}" y="14" font-size="11" fill="#777" font-style="italic">${k ? k + " hop" + (k > 1 ? "s" : "") : "this agent"}</text>`).join("");
+      hopAt.map(([k, y]) => `<text x="4" y="${y + H / 2 + 4}" font-size="11" fill="#777" font-style="italic">${k ? k + " hop" + (k > 1 ? "s" : "") : "this agent"}</text>`).join("");
     teamView.edges.forEach((e, i) => {
       const a = pos[e.a], b = pos[e.b];
       if (!a || !b) return;
       const last = e.entries[e.entries.length - 1] || {}, col = REQ_COL[last.state] || "#555";
-      const [p, q] = a.x <= b.x ? [a, b] : [b, a], y1 = p.y + H / 2, y2 = q.y + H / 2, same = p.x === q.x;
-      const d = same ? `M${p.x + W},${y1} C${p.x + W + 50},${y1} ${q.x + W + 50},${y2} ${q.x + W},${y2}` : `M${p.x + W},${y1} L${q.x},${y2}`;
-      const mx = same ? p.x + W + 38 : (p.x + W + q.x) / 2, my = (y1 + y2) / 2;
+      const same = a.y === b.y, [p, q] = same ? (a.x <= b.x ? [a, b] : [b, a]) : a.y < b.y ? [a, b] : [b, a];
+      const x1 = p.x + W / 2, y1 = p.y + H, x2 = q.x + W / 2, y2 = same ? q.y + H : q.y;
+      const d = same ? `M${x1},${y1} C${x1},${y1 + 40} ${x2},${y2 + 40} ${x2},${y2}` : `M${x1},${y1} L${x2},${y2}`;
+      const my = same ? y1 + 30 : y2 - 18, mx = same ? (x1 + x2) / 2 : x1 + (x2 - x1) * (my - y1) / (y2 - y1);
       const label = last.n ? `#${last.n} ${last.state === "sent" && last.progress ? "in progress" : REQ_SHORT[last.state] || last.state}` : "";
       svg += `<g class="rv-te" data-tedge="${i}"><title>${esc(shortName(e.a))} ↔ ${esc(shortName(e.b))}: ${e.entries.length} request${e.entries.length === 1 ? "" : "s"}</title>` +
         `<path d="${d}" fill="none" stroke="transparent" stroke-width="12"/>` +
@@ -2003,14 +2013,15 @@
     });
     teamView.nodes.forEach(n => {
       const {x, y} = pos[n.path], [says, col] = nodeSays(n), needs = nodeNeeds(n), name = shortName(n.path);
-      const sw = says.length * 6.2 + 12, nx = x + 8 + sw + 4;
+      const sw = says.length * 6.2 + 12, nx = x + 8;      // what waits for you: a pill on its own line, fit to W
+      const nt = needs.length > 24 ? needs.replace(" to send", "") : needs;
       svg += `<g class="rv-tn" data-tnode="${attr(n.path)}" opacity="${n.removed ? 0.45 : 1}"><title>${esc(n.path || "the tree's top agent")}</title>` +
         `<rect class="box" x="${x}" y="${y}" width="${W}" height="${H}" rx="6" fill="#fff" stroke="${needs ? TCOL.asking : col}" stroke-width="${n.hops ? 1.4 : 2.4}"/>` +
-        `<text x="${x + 8}" y="${y + 18}" font-size="12" font-weight="600" fill="#222">${n.hops ? "" : "★ "}${esc(name.length > 29 ? name.slice(0, 28) + "…" : name)}</text>` +
+        `<text x="${x + 8}" y="${y + 18}" font-size="12" font-weight="600" fill="#222">${n.hops ? "" : "★ "}${esc(name.length > 22 ? name.slice(0, 21) + "…" : name)}</text>` +
         `<rect x="${x + 8}" y="${y + 25}" width="${sw}" height="16" rx="8" fill="${col}"/>` +
         `<text x="${x + 14}" y="${y + 37}" font-size="10.5" fill="#fff">${esc(says)}</text>` +
-        (needs ? `<rect x="${nx}" y="${y + 25}" width="${needs.length * 6.2 + 12}" height="16" rx="8" fill="${TCOL.asking}"/>` +
-          `<text x="${nx + 6}" y="${y + 37}" font-size="10.5" fill="#fff">${esc(needs)}</text>` : "") + `</g>`;
+        (needs ? `<rect x="${nx}" y="${y + 44}" width="${nt.length * 6.2 + 12}" height="16" rx="8" fill="${TCOL.asking}"/>` +
+          `<text x="${nx + 6}" y="${y + 56}" font-size="10.5" fill="#fff">${esc(nt)}</text>` : "") + `</g>`;
     });
     const lv = teamView.level || "all", more = teamView.more || 0;
     sec.innerHTML = `<span class="rv-meta">${teamView.nodes.length > 1 ? `${teamView.nodes.length - 1} agent${teamView.nodes.length > 2 ? "s" : ""} linked to this one by requests, ` +
