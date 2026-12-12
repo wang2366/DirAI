@@ -837,7 +837,7 @@
   // Highlight the blocks that differ from index.html as it was before the agent's latest edit:
   // a leaf block (paragraph, list item, cell, heading, image...) whose content isn't in the old copy.
   const BLOCKS = "p,li,h1,h2,h3,h4,h5,h6,pre,blockquote,figcaption,caption,td,th,dt,dd,summary,img,svg,video,iframe,div";
-  const SKIP = "#dirai-status,[id^=rv-],[id^=na-],.rv-removed,.rv-del,.dirai-colls,script,style";   // .dirai-colls: added by the server
+  const SKIP = "#dirai-status,#dirai-host,[id^=rv-],[id^=na-],.rv-removed,.rv-del,.dirai-colls,script,style";   // #dirai-host, .dirai-colls: added by the server
   const sig = el => el.tagName + "|" + (/^(IMG|VIDEO|IFRAME)$/.test(el.tagName) ? el.getAttribute("src")
     // a diagram (inlined by the server): all of it, so a redraw with the same labels is marked too
     // (without the line stamps and version the server writes on the owner's page, not on the old copy:
@@ -1136,7 +1136,7 @@
   const pageNodes = body => [...body.childNodes].filter(n => !(n.nodeType === 1 && n.matches(KEEP)) && (n.nodeType === 1 || n.textContent.trim()));
   // what a change is measured on: the page's own nodes, without the server's status bar and colleagues list
   const pageKey = doc => pageNodes(doc.body).map(n => n.nodeType !== 1 ? n.textContent.trim() :
-    n.matches("#dirai-status,.dirai-colls") ? "" : n.outerHTML).join("\n");
+    n.matches("#dirai-status,#dirai-host,.dirai-colls") ? "" : n.outerHTML).join("\n");
   const fetchPage = () => fetch(location.href, {cache: "no-store"}).then(r => r.ok ? r.text() : null)
     .then(t => t && new DOMParser().parseFromString(t, "text/html")).catch(() => null);
   let pageSeen = null, updateTimer = null, toastTimer = null;   // pageSeen: pageKey of the page this tab shows

@@ -99,9 +99,29 @@ class Server(unittest.TestCase):
         body = self.get("/p1/")
         self.assertTrue(body.startswith('<html><head><link rel="stylesheet" href="/_dirai/index.css"><title>'))
         self.assertIn("&#8962; Home</a>", body)
-        self.assertIn('title="The server this page is on"', body)   # then the server's name and path
-        self.assertTrue(body.endswith("/p1</div></body></html>"))
+        self.assertTrue(body.endswith("</body></html>"))
         self.assertNotIn("/_review/", body)
+
+    def test_host_label(self):
+        """The server's name and the agent's path: first in <body>, above the page (top right, in the flow,
+        not fixed over it), selectable, and skipped by panel.js's change marks and selection pop-ups."""
+        body = self.get("/p1/")
+        m = re.search(r'<body><div id="dirai-host" style="([^"]*)"><span title="The server this page is on" '
+                      r'style="([^"]*)">([^<]*)</span></div>(.*)<p>hello</p>', body)
+        self.assertTrue(m, body)
+        self.assertIn("justify-content:flex-end", m.group(1))        # right-aligned
+        self.assertTrue(m.group(3).endswith("/p1") and ": " in m.group(3), m.group(3))   # machine: path
+        self.assertNotIn("dirai-host", m.group(4))                   # once, before the page's own content
+        style = m.group(1) + m.group(2)
+        self.assertIn("user-select:text", style)
+        self.assertNotIn("pointer-events", style)
+        self.assertNotIn("position:fixed", style)                    # never covers the page or the buttons
+        self.assertEqual(body.count('id="dirai-host"'), 1)
+        self.assertIn('id="dirai-host"', self.get("/p1/", owner=True))
+        self.assertNotIn('id="dirai-host"', self.get("/www/index.html", owner=True))   # not on the agent list
+        with open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "web", "panel.js")) as f:
+            js = f.read()
+        self.assertRegex(js, r'const SKIP = "[^"]*#dirai-host')       # no yellow change mark, no Ask pop-up
 
     def test_only_html_and_images(self):
         self.assertEqual(self.get_raw("/p1/x.txt")[0], 404)
