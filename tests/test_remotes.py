@@ -390,6 +390,10 @@ class Chain(unittest.TestCase):
             # Forget, relayed the same way: DirAI forget runs on c, the tree leaves a's list, the folder stays,
             # and the outcome is fakec's note on b
             self.assertIn("error", a.api({"op": "forget", "tree": "nope"}))
+            # the stopped tree stays on a's list, two hops away (b reports it without a port: it used to be
+            # dropped there, and Forget then answered "unknown tree" once b had polled c)
+            wait_for(lambda: (lambda t: t and not t["running"])(self.tree(a.api({"op": "refresh"}) and a.api(), nid)),
+                     timeout=60, what="new tree listed as stopped")
             self.assertEqual(a.api({"op": "forget", "tree": nid}), {"ok": True})
             wait_for(lambda: not self.tree(a.api({"op": "refresh"}) and a.api(), nid), timeout=60, what="new tree forgotten")
             self.assertTrue(os.path.isfile(os.path.join(new, "www", "dirai.json")))

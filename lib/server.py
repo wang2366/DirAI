@@ -112,6 +112,16 @@ NEWAGENT_TAG = ('<script src="/_review/new_agent.js" data-base="%s" data-root="'
                 + htmllib.escape(ROOT) + '"></script>')
 INDEX_CSS = os.path.join(WEB_DIR, "index.css")
 INDEX_CSS_TAG = b'<link rel="stylesheet" href="/_dirai/index.css">'
+# what may hold the text "<style" without it being the page's own style: comments, and the content of
+# <script>, <svg> (e.g. Mermaid's), <template>, <textarea>, <xmp>; removed before looking for a <style>
+NOT_OWN_STYLE = re.compile(rb"<!--.*?(?:-->|\Z)|<(script|svg|template|textarea|xmp)\b.*?(?:</\1\s*>|\Z)",
+                           re.I | re.S)
+
+
+def own_style(html):
+    """True if the page (bytes) has a <style> element of its own, so it doesn't get index.css."""
+    return re.search(rb"<style[\s>]", NOT_OWN_STYLE.sub(b"", html), re.I) is not None
+
 SVG_WATCH = os.path.join(WEB_DIR, "svg_watch.js")   # every visitor: figures a page's script adds, inlined too
 SVG_WATCH_TAG = '<script src="/_dirai/svg_watch.js"></script>'
 HOUSEKEEP_S = 600     # see housekeeping()
@@ -689,7 +699,7 @@ class HtmlOnlyHandler(http.server.SimpleHTTPRequestHandler):
         if path != AGENT_LIST:
             html = colleagues.add_card_row(html, colleagues.card_row(ROOT, AGENTS.colleagues(agent),
                                                                      AGENTS.colleague_modes(agent)))
-        if path != AGENT_LIST and not re.search(rb"<style[\s>]", html, re.I):   # shared style, first in <head>
+        if path != AGENT_LIST and not own_style(html):   # shared style, first in <head>
             m = re.search(rb"<head(?:\s[^>]*)?>", html, re.I)
             j = m.end() if m else 0
             html = html[:j] + INDEX_CSS_TAG + html[j:]

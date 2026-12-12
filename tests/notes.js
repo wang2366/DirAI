@@ -12,7 +12,7 @@ const PAGE = `<html><body><h1>T</h1><h2>Rates</h2><p>the rates agree to 1e-12 ex
 <svg data-dirai-src="d.svg" width="300" height="40"><text x="5" y="20">S1:</text><text x="40" y="20">one team repo</text></svg>
 <script>setTimeout(() => document.getElementById("late").innerHTML = "<table><tr><td style='user-select:none'>11</td><td>the first line of the late code block</td></tr>" +
   "<tr><td style='user-select:none'>12</td><td>the second line of the late code block</td></tr></table>", 500);</script>
-<script src="/_review/panel.js" data-agent="a"></script></body></html>`;
+<script src="/_review/tab_alert.js"></script><script src="/_review/panel.js" data-agent="a"></script></body></html>`;   // as the server serves an agent page
 const note = (id, n, text, extra) => Object.assign({id, n, text, before: "", after: "", heading: "Rates", note: "", state: "open"}, extra);
 let notes = [
   note("n1", 1, "rates agree", {before: "Later:the", after: "againafter", note: "which decks?"}),   // the 2nd copy
@@ -47,8 +47,9 @@ const check = (ok, what) => { console.log((ok ? "ok   " : "FAIL ") + what); if (
   page.on("dialog", d => { errors.push("a browser dialog opened: " + d.message()); d.dismiss(); });
   await page.route("**/*", r => {
     const u = new URL(r.request().url()), json = o => r.fulfill({contentType: "application/json", body: JSON.stringify(o)});
-    if (u.pathname === "/") return r.fulfill({contentType: "text/html", body: PAGE});
-    if (u.pathname === "/_review/panel.js") return r.fulfill({contentType: "text/javascript", body: fs.readFileSync(path.join(WEB, "panel.js"), "utf8")});
+    if (u.pathname === "/") return r.fulfill({contentType: "text/html; charset=utf-8", body: PAGE});
+    const js = u.pathname.match(/^\/_review\/(panel|tab_alert)\.js$/);
+    if (js) return r.fulfill({contentType: "text/javascript; charset=utf-8", body: fs.readFileSync(path.join(WEB, js[1] + ".js"), "utf8")});
     if (u.pathname === "/_review/state") return json(state());
     if (u.pathname === "/_review/notes") {
       const b = JSON.parse(r.request().postData());
@@ -62,11 +63,16 @@ const check = (ok, what) => { console.log((ok ? "ok   " : "FAIL ") + what); if (
     if (u.pathname === "/_review/comment") { sent = JSON.parse(r.request().postData()); return json({ok: true}); }
     return r.abort();   // prev, CDN: not needed here
   });
+  let loads = 0;   // a reload by panel.js would start the page's late content over
+  page.on("load", () => loads++);
   await page.goto("http://dirai.test/");
-  await page.waitForSelector("mark.rv-note");
+  await page.waitForSelector("mark.rv-note").catch(e => {   // say why: the page's errors and what the panel drew
+    console.log("page errors: " + errors.join("; "));
+    throw e;
+  });
 
   const marks = await page.$$eval("mark.rv-note", ms => ms.map(m => ({id: m.dataset.note, n: m.dataset.n || "", text: m.textContent,
-    p: m.closest("p").textContent.slice(0, 6), cls: m.className})));
+    p: (m.closest("p") || m.parentElement).textContent.slice(0, 6), cls: m.className})));   // some marks sit in a div or td
   check(marks.some(m => m.id === "n1" && m.p === "Later:"), "note 1 sits on the second 'rates agree' (its neighbours)");
   check(!marks.some(m => m.id === "n1" && m.p === "the ra"), "and not on the first");
   check(marks.filter(m => m.id === "n2").map(m => m.text).join("") === "except deck 4", "note 2 marks exactly its text");
@@ -78,10 +84,18 @@ const check = (ok, what) => { console.log((ok ? "ok   " : "FAIL ") + what); if (
 
   await page.click("#rv-btn");
   await page.click("#rv-notessum");
-  await page.waitForSelector('mark.rv-note[data-note="n6"]', {timeout: 5000}).catch(() => null);
+  // the late content first (the page's own script, 500 ms after load), then the panel's redraw for it
+  let waited = "";
+  await page.waitForSelector("#late table", {timeout: 10000}).catch(e => { waited = "late content: " + e.message.split("\n")[0]; });
+  await page.waitForSelector('mark.rv-note[data-note="n6"]', {timeout: 5000}).catch(e => { waited += "; note 6: " + e.message.split("\n")[0]; });
   const n6 = await page.$$eval('mark.rv-note[data-note="n6"]', ms => ms.map(m => m.textContent).join("|"));
   check(/^the first line/.test(n6) && /second line of the late code block$/.test(n6),
-        "a note in content built later by the page's script, across an unselectable line number, is drawn");
+        "a note in content built later by the page's script, across an unselectable line number, is drawn" +
+        (n6 ? "" : ": " + waited + "; page loads " + loads + "; #late is " + await page.$eval("#late", d => JSON.stringify(d.innerHTML.slice(0, 300))) +
+          "; after one more page change: " + await page.evaluate(() => new Promise(ok => {   // a redraw then? (the observer)
+            document.body.appendChild(document.createElement("i")).textContent = "x";
+            setTimeout(() => ok([...document.querySelectorAll('mark.rv-note[data-note="n6"]')].map(m => m.textContent).join("|") || "still not drawn"), 1500);
+          }))));
   const list = await page.$$eval(".rv-nitem", rows => rows.map(r => r.textContent));
   check(await page.$$eval('mark.rv-note[data-note="n7"]', ms => ms.map(m => m.textContent).join("")) === "your callkeep",
         "a note on text CSS shows in capitals is drawn (case ignored)");

@@ -852,6 +852,10 @@
   // math all whitespace too (the delimiters may sit on their own lines).
   const MATH_DELIM = /\$\$?|\\[()[\]]/g, TEX_ANY = /\$|\\[([]/;
   function textSig(el) {
+    if (el.querySelector("[id^=rv-]")) {   // the panel's own parts (the favorite star in the h1) aren't the page's text
+      el = el.cloneNode(true);
+      el.querySelectorAll("[id^=rv-]").forEach(x => x.remove());
+    }
     let t = el.textContent, math = false;
     if (el.querySelector(".katex")) {
       const c = el.cloneNode(true);

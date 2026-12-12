@@ -28,6 +28,8 @@ import secrets
 import threading
 import time
 
+import dirai_config
+
 FILE = ".notes.json"
 MAX_NOTES = 100
 TEXT_MAX = 4000      # characters of quoted text kept (agent_prompts.SEL_MAX)
@@ -331,6 +333,16 @@ def tree_root(agent_dir):
         d = up
 
 
+def not_askable(to):
+    """Why the agent at to (relative to the tree's top) can't be asked, or None. Everything under www/ is
+    DirAI's own: a shared agent (www/shares/…) is someone else's, read-only and without a chat, so a
+    request to it would never be answered."""
+    if to.split("/")[0] == dirai_config.DATA:
+        return ("%s is a read-only copy (under %s/, e.g. an agent shared with you): it has no chat and can't "
+                "answer; ask an agent of your own tree instead" % (to, dirai_config.DATA))
+    return None
+
+
 def _fold(notes, key, other):
     """Keep PAIR_KEEP finished entries of the pair (key "to" or "from" == other), dropping the oldest."""
     done = [x for x in notes if x.get(key) == other and x.get("state") in ("done", "rejected", "withdrawn")]
@@ -355,6 +367,9 @@ def ask(agent_dir, tos, text, about="", quote="", replace=False):
     text = (text or "").strip()[:NOTE_MAX]
     if not text:
         return [], "say what you ask for"
+    for t in tos:
+        if not_askable(t):
+            return [], not_askable(t)
     with _locked(agent_dir):
         notes = load(agent_dir)
         sent = [t for t in tos if any(x.get("to") == t and x.get("state") == "sent" for x in notes)]

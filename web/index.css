@@ -6,12 +6,14 @@
   --bg: #fbfbf9; --fg: #1d1d1f; --muted: #5f6368; --line: #e3e3de; --card: #ffffff;
   --code-bg: #f2f2ee; --accent: #2f6fdb; --warn-bg: #fff6e0; --warn-line: #e8c46a;
   --tip-bg: #eaf4ee; --tip-line: #7fbf96;
+  --grid: #c9c9c2; --grid-strong: #9a9a94; --stripe: #f6f6f2;
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
     --bg: #161618; --fg: #e8e8e6; --muted: #a0a0a6; --line: #2f2f33; --card: #1e1e21;
     --code-bg: #26262a; --accent: #7aa7ff; --warn-bg: #2e2716; --warn-line: #8a6d24;
     --tip-bg: #17271d; --tip-line: #3f7a53;
+    --grid: #3a3a3f; --grid-strong: #5a5a60; --stripe: #1b1b1e;
   }
 }
 * { box-sizing: border-box; }
@@ -35,8 +37,15 @@ kbd { font: .85em ui-monospace, Menlo, monospace; border: 1px solid var(--line);
         border-radius: 0 8px 8px 0; margin: 1rem 0; }
 .warn { border-left-color: var(--warn-line); background: var(--warn-bg); }
 table { border-collapse: collapse; width: 100%; margin: .8rem 0; font-size: .95rem; }
-th, td { text-align: left; vertical-align: top; padding: .45rem .6rem; border-bottom: 1px solid var(--line); }
+th, td { text-align: left; vertical-align: top; padding: .45rem .6rem; border: 1px solid var(--grid);
+         font-variant-numeric: tabular-nums; }
 th { font-weight: 600; }
+/* header row: a <thead>, or (most agent pages) a first row of only <th> in a table without <thead>;
+   a <th> that heads a body row (first column) is not shaded */
+thead th, table:not(:has(> thead)) > tbody > tr:first-child:not(:has(> td)) > th {
+  background: var(--code-bg); border-bottom: 2px solid var(--grid-strong); text-align: center; }
+/* stripe every second data row, counting only rows with a <td>, so the header row is not counted */
+tbody > tr:nth-child(even of :has(> td)) { background: var(--stripe); }
 .tbl { overflow-x: auto; }
 figure { margin: 1.2rem 0; }
 nav.toc { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: .8rem 1.2rem; }
