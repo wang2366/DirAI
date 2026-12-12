@@ -16,6 +16,8 @@
 #   DirAI forget [PATH]        stop it if it runs and drop it from the list of trees (folder kept;
 #                              PATH: that tree, also one whose folder is already deleted)
 #   DirAI build                rebuild this tree's agent list (www/index.html) now
+#   DirAI mv OLD NEW [--dry-run]  move an agent's folder (paths in the tree) and keep its session and
+#                              references; with the server stopped (while it runs: Move… on the page)
 #   DirAI list [--json]        every tree DirAI has started, and whether it is up (--json: with
 #                              this machine's owner key, for a DirAI server upstream reading it over ssh)
 #   DirAI pull                 update DirAI's own git checkout (git pull --ff-only; refused if it can't
@@ -58,7 +60,7 @@ find_root() {   # the nearest folder at or above here holding www/dirai.json, el
     git rev-parse --show-toplevel 2>/dev/null
 }
 
-case "$CMD" in -h|--help|help) sed -n '2,26p' "$0"; exit 0 ;; list|forget) ;; *)   # forget finds its own tree
+case "$CMD" in -h|--help|help) sed -n '2,28p' "$0"; exit 0 ;; list|forget) ;; *)   # forget finds its own tree
     ROOT=$(find_root)
     if [[ -z "$ROOT" ]]; then
         [[ "$CMD" == init || ( "$CMD" == start && -n "$NAMED" ) ]] ||
@@ -419,5 +421,7 @@ case "$CMD" in
     init)    setup_tree && echo "Ready. Start it with: DirAI start" ;;
     list)    list "$@" ;;
     pull)    pull ;;
-    *) sed -n '2,26p' "$0"; exit 1 ;;
+    mv)      PYTHONPATH="$TOOL/lib" python3 "$TOOL/lib/agent_move.py" "$ROOT" "$@" &&
+             { [[ " $* " == *" --dry-run "* ]] || python3 "$TOOL/lib/agent_list.py" "$ROOT"; } ;;
+    *) sed -n '2,28p' "$0"; exit 1 ;;
 esac

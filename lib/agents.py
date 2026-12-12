@@ -34,6 +34,7 @@ import traceback
 import urllib.request
 
 import agent_files
+import agent_move
 import claude_usage
 import codex_engine
 import colleagues
@@ -1525,6 +1526,31 @@ class Agents:
                     (st.get("coll_mode") or {}).pop(agent, None)
             self._save(data)
 
+    def move(self, agent, new, dry_run=None):
+        """Move… (agent_move.py): the agent's folder to the tree path new, with its session, the agents
+        inside it, and every reference to them. dry_run "check": {"ok"} or {"error"} only; "plan": also
+        what would change, for the confirm; None: do it ({"ok", "url", ...}). Under the lock, so no run
+        starts in between (a run takes it to begin); the page scans (a few seconds) outside it."""
+        with self.lock:
+            data = self._load()
+            why = agent_move.check(self.root, agent, new, data)
+            if why:
+                return {"error": why}
+            if not dry_run:
+                out = agent_move.move(self.root, agent, new, data, now())
+                try:
+                    self._save(data)
+                except Exception:
+                    os.rename(os.path.join(self.root, new), os.path.join(self.root, agent))   # as it was
+                    raise
+                for k in (self.cards, self.summaries):
+                    for p in [p for p in k if agent_move.inside(os.path.relpath(p, self.root), agent)]:
+                        k.pop(p, None)
+        if dry_run:
+            return {"ok": True, "plan": agent_move.plan(self.root, agent, new, data)} if dry_run == "plan" else {"ok": True}
+        out["links"] = agent_move.after_move(self.root, agent, new, data)
+        return dict(out, ok=True, url="/%s/" % new)
+
     def colleagues(self, agent):
         """The agents this one may read (colleagues.py), as paths relative to the tree."""
         with self.lock:
@@ -2608,6 +2634,8 @@ class Agents:
                 st["thread"].append(card_note)
             st["denials"] = denials
             st["codex_session" if engine == "codex" else "session_id"] = session
+            if replied and engine == "claude" and st.get("moved_transcripts"):
+                agent_move.forget_old_transcripts(st, session)   # D3c: the copy at the new path worked
             st["status"] = "unread"
             carry = st.pop("jobs_unreported", [])   # J1: a wait an earlier message dropped (_drop_wait)
             if entry.get("text") != "Cancelled by the owner.":

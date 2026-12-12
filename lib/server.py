@@ -397,7 +397,14 @@ class HtmlOnlyHandler(http.server.SimpleHTTPRequestHandler):
                     favs.append(agent)
                 dirai_config.save_json(FAVORITES, favs)
             return self.send_json({"ok": True, "favorites": favs})
-        if action == "notes":         # sticky notes on the page (notes.py): add / edit / delete / state
+        if action == "move":          # Move… on the agent's page (agent_move.py); dry_run: the check line and confirm
+            dry = body.get("dry_run") if body.get("dry_run") in ("check", "plan") else None
+            with FAVORITES_LOCK:
+                out = AGENTS.move(agent, str(body.get("to") or "").strip().strip("/"), dry_run=dry)
+            if out.get("ok") and not dry:
+                threading.Thread(target=rebuild_agent_list, daemon=True).start()
+            return self.send_json(out)
+        if action == "notes":        # sticky notes on the page (notes.py): add / edit / delete / state
             got, why = notes.act(os.path.join(ROOT, agent), body)
             return self.send_json({"error": why, "notes": got} if why else {"ok": True, "notes": got})
         if action == "request":       # requests between agents (proposal 77): the owner's Send / Reject / Deliver now

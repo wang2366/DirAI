@@ -58,6 +58,9 @@
   .rv-hbin i{display:block;width:22px;background:#2a78d6;border-radius:3px 3px 0 0} .rv-hbin:disabled{cursor:default}
   .rv-msg.rv-flash{outline:2px solid #2a78d6;outline-offset:2px}
   #rv-sedit{display:none;margin-top:6px;padding:8px;border-radius:6px;background:#f3f3f3;font-size:12.5px}
+  #rv-mbox{display:none;margin-top:6px;padding:8px;border-radius:6px;background:#f3f3f3;font-size:12.5px}
+  #rv-mbox.open{display:block} #rv-mto{width:100%;box-sizing:border-box;font:13px ui-monospace,monospace;padding:3px 5px}
+  #rv-mcheck{margin:4px 0} #rv-mcheck.bad{color:#b3261e} #rv-mcheck.ok{color:#1b7f3b}
   .rv-srow{display:flex;align-items:center;gap:6px;margin-bottom:6px;flex-wrap:wrap}
   .rv-srow>b{font-weight:normal;width:58px}
   #rv-skind button{padding:3px 10px;border-radius:12px;border:1px solid #0b63ce;background:#fff;color:#0b63ce;cursor:pointer;font:12.5px system-ui}
@@ -218,7 +221,11 @@
     <div id="rv-foot"><div id="rv-stale">DirAI was updated. Send or clear your message and this tab reloads, or reload it now.</div><details id="rv-ctxnote"><summary id="rv-ctxsum"></summary><span id="rv-ctxbody"></span></details><div id="rv-cardnote"></div><div id="rv-chip"></div><div id="rv-notechips"></div><div id="rv-files"></div><textarea id="rv-text" placeholder="Message this agent... (Enter to send, Shift+Enter for a new line, paste or drop files to attach)"></textarea>
       <div class="rv-row"><button id="rv-save" class="primary">Send</button><button id="rv-attach" title="Attach files (or drop them on the page, or paste an image into the box)">📎</button><input type="file" id="rv-pick" multiple hidden>
         <button id="rv-sched" title="Send a message to this agent at a time you pick, once or repeating (it waits if the agent is busy then)">Schedule…</button>
-        <button id="rv-new" title="Your next message starts a fresh session (the agent re-reads its index.html and the last few messages)">New chat</button><button id="rv-close">TaskDone</button><button id="rv-cancel" style="display:none" title="Stop this run (or take the message out of the queue). The session is kept: change the model if you like, then send another message to continue.">Cancel</button><button id="rv-hl" style="display:none" title="Parts of index.html the agent added or changed in its latest run that edited it">Hide changes</button></div>
+        <button id="rv-new" title="Your next message starts a fresh session (the agent re-reads its index.html and the last few messages)">New chat</button><button id="rv-close">TaskDone</button><button id="rv-cancel" style="display:none" title="Stop this run (or take the message out of the queue). The session is kept: change the model if you like, then send another message to continue.">Cancel</button><button id="rv-hl" style="display:none" title="Parts of index.html the agent added or changed in its latest run that edited it">Hide changes</button><button id="rv-move" title="Move or rename this agent's folder: its chat, session, the agents inside it and the links to it come along">Move…</button></div>
+      <div id="rv-mbox"><b>Move this agent to</b> (a folder in the tree; Tab or pick to complete)
+        <input id="rv-mto" list="rv-mdirs" spellcheck="false" autocomplete="off"><datalist id="rv-mdirs"></datalist>
+        <div id="rv-mcheck"></div>
+        <div class="rv-row"><button id="rv-mgo" class="primary" disabled>Move…</button><button id="rv-mcancel">Cancel</button></div></div>
       <div id="rv-sedit">
         <div class="rv-srow"><b>Send</b><span id="rv-skind"><button data-kind="once">Once</button> <button data-kind="daily">Daily</button> <button data-kind="weekly">Weekly</button> <button data-kind="hourly">Every hour</button></span></div>
         <div class="rv-srow" id="rv-sdaterow"><b>on</b><input type="date" id="rv-sdate"></div>
@@ -830,6 +837,52 @@
     setTimeout(() => msg.classList.remove("rv-flash"), 1500);
   };
   $("rv-new").onclick = () => { scrollToEnd = true; post("newchat", {}); };
+  // Move… (agent_move.py): the new path, with the New agent box's folder autocomplete and a live check;
+  // then a confirm filled from a dry run (what changes), then the move, and the page at its new place
+  let mvN = 0;
+  const mvTo = () => $("rv-mto").value.trim().replace(/^\/+|\/+$/g, "");
+  const mvSay = (text, bad) => { $("rv-mcheck").textContent = text; $("rv-mcheck").className = bad ? "bad" : "ok"; };
+  function mvCheck() {
+    const n = ++mvN;
+    $("rv-mgo").disabled = true;
+    fetch("/_review/dirs?prefix=" + encodeURIComponent($("rv-mto").value)).then(r => r.json()).then(list => {
+      if (n === mvN && Array.isArray(list)) $("rv-mdirs").innerHTML = list.map(d => `<option value="${esc(d)}">`).join("");
+    }, () => {});
+    api("move", {to: mvTo(), dry_run: "check"}).then(r => {
+      if (n !== mvN) return;
+      mvSay(r.error || "OK", !!r.error);
+      $("rv-mgo").disabled = !!r.error;
+    }, () => {});
+  }
+  $("rv-move").onclick = () => {
+    if (!$("rv-mbox").classList.toggle("open")) return;
+    $("rv-mto").value = AGENT;
+    $("rv-mto").select();
+    mvCheck();
+  };
+  $("rv-mto").addEventListener("input", mvCheck);
+  $("rv-mcancel").onclick = () => $("rv-mbox").classList.remove("open");
+  $("rv-mgo").onclick = () => {
+    const to = mvTo();
+    $("rv-mgo").disabled = true;
+    mvSay("Looking at what changes (the pages that link here)…");
+    api("move", {to, dry_run: "plan"}).then(r => {
+      if (r.error) return mvSay(r.error, true);
+      const p = r.plan, mb = b => (b / 1048576).toFixed(1) + " MB";
+      const tr = p.transcripts.filter(t => t.copied), links = p.links.pages;
+      const lines = [`Move ${p.from} → ${p.to}`,
+        `• ${p.agents.length} agent${p.agents.length > 1 ? "s" : ""}: ${p.agents.join(", ")}`,
+        `• chat, session and grants carried over (${p.records} record${p.records === 1 ? "" : "s"})`,
+        `• Claude transcripts copied: ${tr.length}, ${mb(tr.reduce((s, t) => s + t.bytes, 0))} (the old copies are deleted after the first run there that replies)`];
+      if (p.colleague_of.length) lines.push(`• colleague of: ${p.colleague_of.join(", ")} (updated)`);
+      lines.push("• favorites, shares, highlights: updated");
+      if (links.length) lines.push(`• links rewritten: ${links.reduce((s, x) => s + x.links, 0)} in ${links.map(x => x.page).join(", ")}`);
+      if (p.links.skipped.length) lines.push(`! not rewritten (its agent is working): ${p.links.skipped.join(", ")}`);
+      if (!confirm(lines.join("\n"))) { $("rv-mgo").disabled = false; return mvSay("OK"); }
+      mvSay("Moving…");
+      api("move", {to}).then(r => r.error ? mvSay(r.error, true) : (location.href = r.url));
+    }, () => mvSay("The server didn't answer", true));
+  };
   $("rv-close").onclick = () => post("status", {status: $("rv-close").classList.contains("on") ? "read" : "closed"});
   $("rv-cancel").onclick = () => { if (confirm("Stop this agent?")) { scrollToEnd = true; post("cancel", {}); } };
   // one grant per rule, however many times it was refused (S1)

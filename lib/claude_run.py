@@ -233,8 +233,11 @@ def context_tokens(session_id):
 
 
 def transcript(session_id):
-    """Path of the session's transcript, or None."""
+    """Path of the session's transcript, or None. The newest if there are two: an agent moved with
+    Move… (agent_move.py) has its old copy until its first run in the new place."""
     paths = glob.glob(os.path.join(TRANSCRIPTS, "*", session_id + ".jsonl")) if session_id else []
+    if len(paths) > 1:
+        return max(paths, key=lambda p: os.path.getmtime(p) if os.path.exists(p) else 0)
     return paths[0] if paths else None
 
 

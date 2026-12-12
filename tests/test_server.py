@@ -18,6 +18,7 @@ import zipfile
 
 from tests import util
 
+import agent_move
 import agent_prompts
 
 
@@ -538,6 +539,28 @@ class Server(unittest.TestCase):
             time.sleep(0.1)
         else:
             self.fail("the agent list was not rebuilt with n/new1")
+
+    def test_move_keeps_the_session(self):
+        """Move… end to end (agent_move.py): the next run in the new place resumes the old session."""
+        self.assertEqual(self.post("new", {"dir": "mv/old", "task": "t"}), {"ok": True, "url": "/mv/old/"})
+        self.wait_status("mv/old", "unread")
+        projects = os.path.join(os.environ["CLAUDE_CONFIG_DIR"], "projects")
+        old = os.path.join(projects, agent_move.mangle(os.path.join(self.root, "mv", "old")), "sess1.jsonl")
+        util.write(old, '{"type": "user"}\n')        # what claude itself would have written
+        self.assertIn("exists already", self.post("move", {"agent": "mv/old", "to": "p1", "dry_run": "check"})["error"])
+        self.assertEqual(self.post("move", {"agent": "mv/old", "to": "mv2/new", "dry_run": "check"}), {"ok": True})
+        plan = self.post("move", {"agent": "mv/old", "to": "mv2/new", "dry_run": "plan"})["plan"]
+        self.assertEqual((plan["agents"], plan["transcripts"][0]["copied"]), (["mv/old"], True))
+        r = self.post("move", {"agent": "mv/old", "to": "mv2/new"})
+        self.assertEqual((r["ok"], r["url"]), (True, "/mv2/new/"))
+        self.assertEqual(self.get_raw("/mv/old/")[0], 404)
+        self.assertIn("Moved from mv/old/ to mv2/new/.", [m["text"] for m in self.api("state", agent="mv2/new")["thread"]])
+        self.assertEqual(self.post("comment", {"agent": "mv2/new", "text": "again"}), {"ok": True})
+        self.wait_status("mv2/new", "unread")
+        with open(os.path.join(self.root, "mv2", "new", "argv.json")) as f:
+            argv = json.load(f)
+        self.assertEqual(argv[argv.index("--resume") + 1], "sess1")
+        self.assertFalse(os.path.exists(old))      # the run replied: the old copy is gone (D3c)
 
 
 class AgentList(unittest.TestCase):
