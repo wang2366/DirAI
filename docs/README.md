@@ -26,6 +26,15 @@ morning you read one page per agent, with what changed marked in yellow.
 
 ![Works while you sleep: one night of an agent](night.svg)
 
+## Manager agents
+
+A manager agent splits a big job and asks other agents for help: one runs the tests, another fixes
+the UI, a third updates the docs. You can have several managers. Each request goes out only when
+you click Send, and the answer comes back to its manager by itself, so you approve the work without
+carrying messages between agents.
+
+![You work with two manager agents; each sends requests to its worker agents (data, plots; tests, UI, docs); you click Send on each; answers return on their own](manager.svg)
+
 ## Start in one minute
 
 ```bash
