@@ -188,7 +188,7 @@
   .rv-coll.card{background:#eef4ff} .rv-coll.card button.rv-cname{color:#2563a8} .rv-tteam{font-size:10.5px;color:#a86b00;margin-left:3px}
   #rv-requests.mgr{border-color:#a86b00;background:#fffdf7} #rv-requests #rv-mgr{margin:0 6px 0 6px}
   #rv-team{margin:4px 0 0;padding-top:4px;border-top:1px dashed #a86b00}
-  #rv-team svg{display:block;margin:0 auto;max-width:100%;height:auto} #rv-team .rv-tn,#rv-team .rv-te{cursor:pointer}
+  #rv-team .rv-tscroll{overflow-x:auto} #rv-team svg{display:block;margin:0 auto} #rv-team .rv-tn,#rv-team .rv-te{cursor:pointer}
   #rv-team .rv-tn:hover rect.box{stroke-width:2.6} #rv-team .rv-te:hover rect{stroke-width:2}
   #rv-teampop{position:absolute;z-index:99999;display:none;max-width:360px;max-height:60vh;overflow:auto;padding:6px 9px;border:1px solid #a86b00;
     border-radius:6px;background:#fffdf7;color:#1d1d1f;font:13px/1.4 system-ui;box-shadow:0 4px 14px rgba(0,0,0,.2);word-wrap:break-word}
@@ -1979,19 +1979,18 @@
     const key = JSON.stringify(teamView);
     if (key === drawTeam.shown) return;
     drawTeam.shown = key;
-    // Vertical: this agent on top, each hop a row below it (at most PER agents a line, centred); an edge runs from
-    // a box's bottom to the lower box's top, its label just above the lower box; same-row edges curve below
-    const W = 170, H = 64, GX = 20, RV = H + 64, LM = 64, PER = 5, cols = {}, pos = {}, hopAt = [];
+    // Vertical: this agent on top, each hop one centred row below it, however many agents (the box scrolls sideways
+    // when it's wider than the page); an edge runs from a box's bottom to the lower box's top, its label just above
+    // the lower box; same-row edges curve below
+    const W = 170, H = 64, GX = 20, RV = H + 64, LM = 64, cols = {}, pos = {}, hopAt = [];
     teamView.nodes.forEach(n => (cols[n.hops] = cols[n.hops] || []).push(n));
     const hopsList = Object.keys(cols).map(Number).sort((a, b) => a - b);
-    const per = Math.min(PER, Math.max(...Object.values(cols).map(c => c.length))), full = per * (W + GX) - GX;
+    const full = Math.max(...Object.values(cols).map(c => c.length)) * (W + GX) - GX;
     let line = 0;
     hopsList.forEach(k => {
-      for (let s = 0; s < cols[k].length; s += PER, line++) {
-        const part = cols[k].slice(s, s + PER), y = 10 + line * RV, x0 = LM + (full - (part.length * (W + GX) - GX)) / 2;
-        part.forEach((n, i) => pos[n.path] = {x: x0 + i * (W + GX), y});
-        if (!s) hopAt.push([k, y]);
-      }
+      const row = cols[k], y = 10 + line++ * RV, x0 = LM + (full - (row.length * (W + GX) - GX)) / 2;
+      row.forEach((n, i) => pos[n.path] = {x: x0 + i * (W + GX), y});
+      hopAt.push([k, y]);
     });
     const w = LM + full + LM, h = 10 + (line - 1) * RV + H + 46;   // right margin = the hop labels', so the boxes sit centred
     let svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" font-family="system-ui,sans-serif">` +
@@ -2027,7 +2026,7 @@
     sec.innerHTML = `<span class="rv-meta">${teamView.nodes.length > 1 ? `${teamView.nodes.length - 1} agent${teamView.nodes.length > 2 ? "s" : ""} linked to this one by requests, ` +
       (lv === "all" ? "followed until no new one" : `up to ${lv} hop${lv === 1 ? "" : "s"} away`) + ". Click an agent or a request to approve, unblock or send."
       : "No agent " + (lv === "all" ? "is linked to this one by requests yet." : `within ${lv} hop${lv === 1 ? "" : "s"}.`)}` +
-      (more ? ` <i>+${more} more at ${lv + 1}+ hops: click ★ Manager to reach further.</i>` : "") + `</span>` + svg + "</svg>";
+      (more ? ` <i>+${more} more at ${lv + 1}+ hops: click ★ Manager to reach further.</i>` : "") + `</span><div class="rv-tscroll">` + svg + "</svg></div>";
   }
   function teamPop(html, ev) {
     const pop = $("rv-teampop");
