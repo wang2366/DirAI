@@ -188,7 +188,7 @@
   .rv-coll.card{background:#eef4ff} .rv-coll.card button.rv-cname{color:#2563a8} .rv-tteam{font-size:10.5px;color:#a86b00;margin-left:3px}
   #rv-requests.mgr{border-color:#a86b00;background:#fffdf7} #rv-requests #rv-mgr{margin:0 6px 0 6px}
   #rv-team{margin:4px 0 0;padding-top:4px;border-top:1px dashed #a86b00}
-  #rv-team svg{display:block;max-width:100%;height:auto} #rv-team .rv-tn,#rv-team .rv-te{cursor:pointer}
+  #rv-team svg{display:block;margin:0 auto;max-width:100%;height:auto} #rv-team .rv-tn,#rv-team .rv-te{cursor:pointer}
   #rv-team .rv-tn:hover rect.box{stroke-width:2.6} #rv-team .rv-te:hover rect{stroke-width:2}
   #rv-teampop{position:absolute;z-index:99999;display:none;max-width:360px;max-height:60vh;overflow:auto;padding:6px 9px;border:1px solid #a86b00;
     border-radius:6px;background:#fffdf7;color:#1d1d1f;font:13px/1.4 system-ui;box-shadow:0 4px 14px rgba(0,0,0,.2);word-wrap:break-word}
@@ -1993,7 +1993,7 @@
         if (!s) hopAt.push([k, y]);
       }
     });
-    const w = LM + full + 10, h = 10 + (line - 1) * RV + H + 46;
+    const w = LM + full + LM, h = 10 + (line - 1) * RV + H + 46;   // right margin = the hop labels', so the boxes sit centred
     let svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" font-family="system-ui,sans-serif">` +
       hopAt.map(([k, y]) => `<text x="4" y="${y + H / 2 + 4}" font-size="11" fill="#777" font-style="italic">${k ? k + " hop" + (k > 1 ? "s" : "") : "this agent"}</text>`).join("");
     teamView.edges.forEach((e, i) => {
