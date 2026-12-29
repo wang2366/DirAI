@@ -36,10 +36,30 @@
   }
   // the page's own sort (Modified, newest first, unless the owner chose another column), "needs you" rows pinned on top
   function arrange() { if (window.diraiResort) window.diraiResort(); }
+  // The Last chat cell (column 1): every row has one. A row from a server or a list that has none (an older
+  // DirAI, a shared agent) gets it here, showing its Modified time marked "(file)" until a chat time is known.
+  function chatCell(tr) {
+    if (tr.children.length >= 5) return tr.children[1];
+    const mod = tr.children[1], td = document.createElement("td");
+    td.className = "num chat nochat"; td.dataset.v = mod ? mod.dataset.v : "0";
+    td.textContent = mod ? mod.textContent + " (file)" : "";
+    td.title = "no chat yet: the time of index.html";
+    tr.children[0].after(td);
+    return td;
+  }
+  // a chat time (epoch s, from /_review/all or the remote's report) replaces the cell's value when it changed
+  function paintChat(tr, s) {
+    const td = chatCell(tr);
+    if (!s.chat || +td.dataset.v === s.chat && !td.classList.contains("nochat")) return;
+    td.classList.remove("nochat");
+    td.dataset.v = s.chat; td.textContent = stamp(s.chat);
+    td.title = "last chat message; index.html changed " + tr.children[2].textContent;
+  }
   function paint() {
     const counts = {};
     allRows().forEach(tr => {
       const s = info(tr), st = s.status;
+      paintChat(tr, s);
       if (s.asking || s.denied || s.requests) tr.dataset.pin = "1"; else delete tr.dataset.pin;
       let b = tr.querySelector(".rv-badge");
       if (!st) { if (b) b.remove(); return; }
@@ -1118,6 +1138,7 @@
       `<td class="num" data-v="${+a.mtime || 0}">${esc(stamp(a.mtime))}</td><td class="num" data-v="-1"></td><td class="num" data-v="0"></td></tr>`;
     const tr = box.firstElementChild, link = tr.querySelector("a");
     link.textContent = label; tr.children[0].dataset.v = label;
+    chatCell(tr);     // a server too old to send the cell: its Modified time, marked (file); paint() sets the chat time
     if (t.fport) link.href = remoteUrl(t, "/" + (a.dir ? encodeURI(a.dir) + "/" : "") + "index.html");
     else link.removeAttribute("href");
     tr.dataset.tree = t.id; tr.dataset.agent = a.dir;
@@ -1177,6 +1198,7 @@
         `<td class="num" data-v="-1"></td><td class="num" data-v="0"></td></tr>`;
       const nr = box.firstElementChild;
       nr.querySelector("a").textContent = label; nr.children[0].dataset.v = label;
+      const cc = chatCell(nr); cc.textContent = ""; cc.title = "";     // a shared agent has no chat here: sorts by its published time
       if (t) nr.dataset.tree = t.id;
       nr.dataset.agent = path; nr.dataset.shared = "1"; nr.rvSig = sig;
       tbody.appendChild(nr);

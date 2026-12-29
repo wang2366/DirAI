@@ -275,8 +275,22 @@ def human_size(n):
         n /= 1024.0
 
 
-def render(agents, cache, tokens):
+def last_chat(root=None):
+    """{agent dir: epoch seconds of the last message in its chat}, from www/agents.json (the thread's last
+    "time", written by agents.py in this machine's local time). Agents with no thread are left out."""
+    data = dirai_config.load_json(os.path.join(root or ROOT, "www", "agents.json"), {})
+    out = {}
+    for d, st in (data.items() if isinstance(data, dict) else ()):
+        try:
+            out[d] = time.mktime(time.strptime(st["thread"][-1]["time"], "%Y-%m-%d %H:%M:%S"))
+        except (KeyError, IndexError, TypeError, ValueError):
+            pass
+    return out
+
+
+def render(agents, cache, tokens, chat=None):
     rows = []
+    chat = chat or {}
     for p in agents:
         label = html.escape(p["dir"] + "/" if p["dir"] else "(top)")
         href = html.escape("../" + (p["dir"] + "/" if p["dir"] else "") + "index.html", quote=True)
@@ -297,9 +311,17 @@ def render(agents, cache, tokens):
                 human_count(t["recent"]) if t["recent"] else "")
         else:
             tok = '<td class="num" data-v="0"></td>'
-        rows.append('<tr><td data-v="%s"><a href="%s">%s</a>%s</td><td class="num" data-v="%d">%s</td>%s%s</tr>'
+        # Last chat: the thread's last message; an agent never chatted with shows its index.html time, marked "(file)"
+        c_ts = chat.get(p["dir"])
+        if c_ts:
+            c_when = datetime.datetime.fromtimestamp(c_ts).strftime("%Y-%m-%d %H:%M")
+            last = '<td class="num chat" data-v="%d" title="last chat message; index.html changed %s">%s</td>' % (c_ts, when, c_when)
+        else:
+            last = '<td class="num chat nochat" data-v="%d" title="no chat yet: the time of index.html">%s (file)</td>' % (
+                p["mtime"], when)
+        rows.append('<tr><td data-v="%s"><a href="%s">%s</a>%s</td>%s<td class="num" data-v="%d">%s</td>%s%s</tr>'
                     % (label, href, label, '<div class="sub">%s</div>' % title if title else "",
-                       p["mtime"], when, size, tok))
+                       last, p["mtime"], when, size, tok))
     generated = datetime.datetime.now().strftime("%Y-%m-%d %H:%M")
     return TEMPLATE.format(title=html.escape(TITLE), count=len(agents), generated=generated, rows="\n".join(rows))
 
@@ -330,6 +352,7 @@ TEMPLATE = """<!doctype html>
   td a {{ color:var(--link); text-decoration:none; word-break:break-all; }}
   td a:hover {{ text-decoration:underline; }}
   tr.pin-last td {{ border-bottom:2px solid var(--muted); }}
+  .nochat {{ font-style:italic; opacity:.75; }}
   .num {{ white-space:nowrap; color:var(--muted); font-variant-numeric:tabular-nums; }}
 </style>
 </head>
@@ -341,9 +364,11 @@ TEMPLATE = """<!doctype html>
 
 <input id="q" type="search" placeholder="Filter by folder or title&hellip;" autofocus>
 <table>
-<thead><tr><th data-col="0">Agent</th><th data-col="1">Modified</th>
-  <th data-col="2" title="everything under the agent's folder; re-measured when its index.html changes">Folder size</th>
-  <th data-col="3" title="tokens of the Claude Code sessions run in this folder in the last 5 hours, rolling (input + cache write + cache read + output); hover a cell for the all-time total and the breakdown">Tokens (5 h)</th></tr></thead>
+<thead><tr><th data-col="0">Agent</th>
+  <th data-col="1" title="the last message in the agent's chat; (file) = no chat yet, the time of index.html">Last chat</th>
+  <th data-col="2" title="when the agent's index.html last changed (also by edits from the shell)">Modified</th>
+  <th data-col="3" title="everything under the agent's folder; re-measured when its index.html changes">Folder size</th>
+  <th data-col="4" title="tokens of the Claude Code sessions run in this folder in the last 5 hours, rolling (input + cache write + cache read + output); hover a cell for the all-time total and the breakdown">Tokens (5 h)</th></tr></thead>
 <tbody id="rows">
 {rows}
 </tbody>
@@ -360,14 +385,15 @@ TEMPLATE = """<!doctype html>
       r.hidden = !terms.every(t => text.includes(t));
     }}
   }});
-  // Sorted by Modified, newest first, until a header is clicked (again to reverse; a third click on the
-  // same column returns to the default). The choice is kept in localStorage. Rows the status-badge script
-  // marks data-pin (agents waiting for an answer) stay on top. diraiResort is called after adding rows.
+  // Sorted by Last chat, newest first, until a header is clicked (again to reverse; a third click on the
+  // same column returns to the default). The choice is kept in localStorage (key -2: columns changed when
+  // Last chat was added). Rows the status-badge script marks data-pin (agents waiting for an answer) stay
+  // on top. diraiResort is called after adding rows.
   const DEFAULT_SORT = [1, -1];
   let sortCol = 1, sortDir = -1;
   try {{
-    const s = JSON.parse(localStorage.getItem("dirai-agent-sort") || "null");
-    if (s && s[0] >= 0 && s[0] <= 3 && (s[1] === 1 || s[1] === -1)) [sortCol, sortDir] = s;
+    const s = JSON.parse(localStorage.getItem("dirai-agent-sort-2") || "null");
+    if (s && s[0] >= 0 && s[0] <= 4 && (s[1] === 1 || s[1] === -1)) [sortCol, sortDir] = s;
   }} catch (e) {{}}
   function resort() {{
     const key = r => r.children[sortCol].dataset.v || "";
@@ -387,7 +413,7 @@ TEMPLATE = """<!doctype html>
     const col = +th.dataset.col, first = col === 0 ? 1 : -1;   // names A-Z first, numbers largest first
     if (sortCol === col && sortDir === -first) [sortCol, sortDir] = DEFAULT_SORT;   // third click: default
     else [sortCol, sortDir] = [col, sortCol === col ? -sortDir : first];
-    try {{ localStorage.setItem("dirai-agent-sort", JSON.stringify([sortCol, sortDir])); }} catch (e) {{}}
+    try {{ localStorage.setItem("dirai-agent-sort-2", JSON.stringify([sortCol, sortDir])); }} catch (e) {{}}
     resort();
   }}));
   resort();
@@ -431,7 +457,7 @@ if __name__ == "__main__":
             tstats.get("files", 0) - tstats.get("read", 0), len(tokens)))
         os.makedirs(os.path.dirname(OUT), exist_ok=True)
         with open(OUT + ".tmp", "w", encoding="utf-8") as f:
-            f.write(render(agents, cache, tokens))
+            f.write(render(agents, cache, tokens, last_chat()))
         os.replace(OUT + ".tmp", OUT)
         steps.done("write index.html")
         try:    # the Colleagues box searches this (server.py: /_review/colleague_search)

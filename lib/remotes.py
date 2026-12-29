@@ -59,14 +59,15 @@ HOME = b"X-DirAI-Home"   # "<port> <machine>" of the server the browser came fro
 VIA = "X-DirAI-Via"    # the machines a /_review/remotes request has passed through (stops cycles)
 ALIAS_RE = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.@-]*$")
 ROW_RE = re.compile(r'<tr><td data-v="[^"]*"><a href="\.\./([^"]*?)index\.html">[^<]*</a>'
-                    r'(?:<div class="sub">(.*?)</div>)?</td><td class="num" data-v="(\d+(?:\.\d+)?)">')
+                    r'(?:<div class="sub">(.*?)</div>)?</td>(?:<td class="num chat[^"]*"[^>]*>[^<]*</td>)?'
+                    r'<td class="num" data-v="(\d+(?:\.\d+)?)">')
 TR_RE = re.compile(r"<tr><td data-v=.*?</tr>")
 # a whole row exactly as agent_list.py writes it (escaped text, plain attributes, number cells): the
 # top server's list shows such a row as is, so a tree's agents there have the same columns as at home
 ROW_FULL_RE = re.compile(r'<tr><td data-v="[^"<>]*"><a href="[^"<>]*">[^<>]*</a>(?:<div class="sub">[^<>]*</div>)?</td>'
                          r'(?:<td class="num" data-v="-?\d+(?:\.\d+)?"(?: title="[^"<>]*")?>[^<>]*</td>)+</tr>')
 # what the list shows of an agent's chat (agents.all_status)
-STATUS_KEYS = ("status", "asking", "denied", "inbox", "requests", "schedule", "schedules", "card", "context", "via")
+STATUS_KEYS = ("status", "chat", "asking", "denied", "inbox", "requests", "schedule", "schedules", "card", "context", "via")
 
 
 # DirAI on every downstream machine lives in one fixed place, INSTALL_DIR, never a git checkout: the

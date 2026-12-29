@@ -319,6 +319,15 @@ def now():
     return datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
 
+def chat_epoch(t):
+    """Epoch seconds of a thread time ("YYYY-MM-DD HH:MM:SS", this machine's local time), or None. Sent as a
+    number so another machine's list sorts it right whatever its own time zone."""
+    try:
+        return time.mktime(time.strptime(t, "%Y-%m-%d %H:%M:%S"))
+    except (TypeError, ValueError):
+        return None
+
+
 def system_entry(text):
     """A thread entry from the server (not the owner or the agent)."""
     return {"role": "system", "time": now(), "text": text}
@@ -600,6 +609,7 @@ class Agents:
         for p in self.listed_agents():      # agents that never ran: unread (proposal 80, D3)
             data.setdefault(p, self._blank())
         return {p: {"status": s["status"], "updated": (s["thread"][-1]["time"] if s["thread"] else ""),
+                    "chat": chat_epoch(s["thread"][-1]["time"]) if s["thread"] else None,   # the list's Last chat
                     "context": context_tokens(s.get("session_id")),
                     "schedule": soonest(s) and time.strftime("%a %H:%M", time.localtime(soonest(s))),
                     "schedules": len(s.get("schedules", [])), "asking": bool(s.get("asking")),
