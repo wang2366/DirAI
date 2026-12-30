@@ -22,3 +22,15 @@ jobs:
       - name: Unit tests
         timeout-minutes: 6       # ~1 min normally
         run: env NODE_PATH="$PWD/node_modules" python3 -m unittest discover -s tests -t . -v
+  python36:
+    # servers on RHEL 8 clusters run /usr/libexec/platform-python3.6: the code reading transcripts and
+    # starting jobs, under that Python (tests/test_py36.py bans newer calls in all of lib/, scripts/, bin/)
+    runs-on: ubuntu-22.04
+    container: python:3.6-slim
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+      - name: Compile everything shipped
+        run: python3 -m compileall -q lib scripts
+      - name: History, tokens and job tests
+        run: python3 -m unittest tests.test_py36 tests.test_history tests.test_run_tokens tests.test_keep_transcripts tests.test_jobs -v
