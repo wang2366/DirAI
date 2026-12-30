@@ -71,6 +71,9 @@ class BgGuard(unittest.TestCase):
         spec = importlib.util.spec_from_file_location("bg_guard", self.GUARD)
         g = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(g)
+        self.assertEqual(g.tokens("(python3 fit.py)&", old=True), ["(", "python3", "fit.py", ")", "&"])
+        if sys.version_info < (3, 8):
+            return   # the other way is the one that is wrong here: nothing to compare with
         for cmd in ("(python3 fit.py)&", "nohup python3 /a/b-c/fit.py --n=3 > fit.log 2>&1 &", "a&&b||c;d|e",
                     "bash -c 'sleep 100 &'", "echo \"a & b\" x\\ y", "cd /a/b && env X=1 nohup x",
                     "python3 a.py; disown", "ls ~/x*.py $HOME {a,b} @x %y ^z !w ?v", "cat <<< 'x' >> f &> g"):
