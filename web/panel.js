@@ -20,7 +20,9 @@
   .rv-pill.tog{cursor:pointer} .rv-pill.tog:hover{outline:2px solid #0003}
   .rv-working{background:#b26b00}.rv-queued{background:#7b1fa2}.rv-unread{background:#0b63ce}.rv-read{background:#2e7d32}
   .rv-closed{background:#666}.rv-none{background:#999}.rv-asking{background:#c62828}
-  #rv-thread{overflow:auto;padding:10px 12px;flex:1}
+  #rv-thread{overflow:auto;padding:10px 12px;flex:1;overflow-anchor:none}
+  .rv-seam{justify-content:center;text-align:center;margin:0 0 10px}
+  .rv-seam.rv-meta{border-bottom:1px dashed #ccc;padding-bottom:3px}
   .rv-msg{margin:0 0 10px;padding:8px 10px;border-radius:8px;white-space:pre-wrap;word-wrap:break-word}
   .rv-user{background:#eef4ff}.rv-claude{background:#f3f3f3}.rv-system{background:#fff6e0;font-size:13px}
   .rv-meta{font-size:11px;color:#777;margin-bottom:3px}
@@ -321,7 +323,7 @@
       const box = $("rv-thread"), top = box.scrollTop, wasAtEnd = atEnd(box);
       const opened = [...box.querySelectorAll(".rv-sel")].map(d => d.open);   // keep expanded quotes expanded
       const costs = answerCosts(st.thread).each;
-      box.innerHTML = (st.thread.map((m, i) => m.role === "ask" ? askHtml(m) :
+      box.innerHTML = `<div id="rv-older">${olderHtml()}</div>` + (st.thread.map((m, i) => m.role === "ask" ? askHtml(m) :
         `<div class="rv-msg rv-${m.role}" data-i="${i}"><div class="rv-meta">${m.from ? "from " + m.from.split(", ").map(f => agentLink(f, true)).join(", ") + ", sent by you" : m.role}${m.scheduled ? " (scheduled" + (/^(hour|day|week)$/.test(m.scheduled) ? ", every " : ": ") + m.scheduled + ")" : ""}${m.later ? " (sent later, held for " + m.later + ")" : ""}${m.model ? " (" + m.model + ")" : ""} · ${m.time}${answerTokens(m) != null ? ` · <span title="${tokTitle(m.tokens)}">${kTok(answerTokens(m))} tokens</span>` : m.cost != null ? ` · <span title="session total $${m.cost}">$${money(costs[i])}</span>` : ""}</div>${m.selection ? selHtml(m.selection) : ""}${m.notes ? notesHtml(m.notes) : ""}${m.notes_result ? notesResultHtml(m.notes_result) : ""}${m.requests ? requestLinksHtml(m.requests) : ""}${m.role === "claude" ? replyHtml(m) : m.from && m.text ? answersHtml(m.text, m.answers) : esc(m.text)}</div>`
       ).join("") || (inbox.length ? "" : '<div class="rv-meta">No comments yet.</div>')) + inboxHtml(inbox, busy);
       box.querySelectorAll(".rv-sel").forEach((d, i) => d.open = !!opened[i]);
@@ -583,7 +585,55 @@
       `<div class="rv-row"><button data-iop="edit">✎ edit</button><button data-iop="remove">✕ remove</button></div></div>`).join("") +
       (busy ? "" : `<div class="rv-row"><button data-iop="send" class="primary">Send now (${inbox.length === 1 ? "1 message" : "as one message"})</button></div>`);
   }
+  // Older chat than agents.json keeps (a month, agents.py THREAD_KEEP_S): pages of 20 turns read from the
+  // transcripts (/_review/history, claude_run.history_turns), asked for when you scroll up near the top,
+  // the next one as soon as you pass half of the oldest page (or with "Earlier messages"). Kept in this
+  // tab only, never saved; the chat's own colours, with "from transcript" in the meta line.
+  const older = {turns: [], more: true, busy: false, before: null, lastTop: 0, lastH: 0};
+  const OLD_WHO = {owner: "user", terminal: "user (in a terminal)", scheduled: "user (scheduled)", system: "system"};
+  function olderMsg(x) {
+    const you = `<div class="rv-msg rv-${x.kind === "system" ? "system" : "user"}"><div class="rv-meta">${OLD_WHO[x.kind] || "user"} · ${esc(x.time)} · from transcript</div>${replyHtml({text: x.you, time: "old-u" + x.t})}</div>`;
+    if (x.shown) return you;     // its reply is the oldest one in the chat below
+    return you + `<div class="rv-msg rv-claude"><div class="rv-meta">claude${x.reply_time ? " · " + esc(x.reply_time) : ""} · from transcript</div>` +
+      `${x.reply ? replyHtml({text: x.reply, time: "old-r" + x.t}) : "(no reply)"}</div>`;
+  }
+  function olderHtml() {
+    const t = older.turns;
+    const top = older.more ? `<div class="rv-row rv-seam"><button data-older="1"${older.busy ? " disabled" : ""} title="Older messages, read from Claude's transcripts">${older.busy ? "Loading…" : "Earlier messages"}</button></div>`
+      : `<div class="rv-meta rv-seam">Start of history${t.length ? " (first message " + esc(t[0].time) + ")" : ""}</div>`;
+    return top + t.map(olderMsg).join("") + (t.length ? `<div class="rv-meta rv-seam">↑ older: from the transcripts · ↓ this chat</div>` : "");
+  }
+  function paintOlder() {    // redraw the older part only, keeping what you look at in place
+    const box = $("rv-thread"), el = $("rv-older");
+    if (!el) return 0;
+    const h = box.scrollHeight;
+    el.innerHTML = olderHtml();
+    const d = box.scrollHeight - h;
+    box.scrollTop += d;
+    older.lastTop = box.scrollTop;
+    return d;
+  }
+  function loadOlder() {
+    if (older.busy || !older.more) return;
+    older.busy = true;
+    paintOlder();
+    api("history?agent=" + encodeURIComponent(AGENT) + (older.before != null ? "&before=" + older.before : "")).then(r => {
+      older.busy = false;
+      if (r && r.turns) {
+        older.turns = r.turns.concat(older.turns);
+        older.more = r.more;
+        older.before = r.before;
+      }
+      older.lastH = paintOlder();
+    }).catch(() => { older.busy = false; paintOlder(); });
+  }
+  $("rv-thread").addEventListener("scroll", () => {
+    const box = $("rv-thread"), up = box.scrollTop < older.lastTop;
+    older.lastTop = box.scrollTop;
+    if (up && box.scrollTop < Math.max(box.clientHeight, older.lastH / 2)) loadOlder();
+  });
   $("rv-thread").addEventListener("click", e => {
+    if (e.target.closest("[data-older]")) return loadOlder();
     const ib = e.target.closest("[data-iop]");
     if (ib) {
       const op = ib.dataset.iop, el = ib.closest("[data-inbox]"), id = el && el.dataset.inbox;

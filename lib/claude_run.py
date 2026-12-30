@@ -241,6 +241,148 @@ def transcript(session_id):
     return paths[0] if paths else None
 
 
+# --- older chat, from the transcripts (the panel's scroll-up; agents.Agents.history) ----------------
+# www/agents.json keeps a month of a thread (prune_threads); the sessions' transcripts keep it all. The
+# panel asks for a page of turns older than what it shows: each turn is one message sent to Claude
+# and the last text Claude wrote in reply. Read on each request, never copied or cached.
+HISTORY_PAGE = 20
+_NOT_SENT = ("<local-command", "<command-name>", "<command-message>", "Base directory for this skill:")
+_SYSTEM = ("(Automatic message from the DirAI server", "Before you finish:", "The owner granted these permissions:")
+_FRESH = "\n\n--- end ---\n\nNew message:\n"           # agent_prompts.fresh_prompt
+_SCHEDULED_END = "so the next run can compare.)\n\n"   # agents.SCHEDULED_PROMPT
+_LIMIT_RETRY = "cut off by the Claude usage limit. Check what is already done before continuing.)\n\n"
+_NOTES_TAIL = "\n\nAnswer each note on the note itself"  # agent_prompts.notes_prompt's instructions
+_first_cwd = {}
+
+
+def session_cwd(path):
+    """The folder a transcript's session started in (its first "cwd"), or None. A session may cd
+    elsewhere later, and two folders can map to one projects directory, so this decides whose it is."""
+    if path in _first_cwd:
+        return _first_cwd[path]
+    cwd = None
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            for i, line in enumerate(f):
+                if '"cwd"' in line:
+                    try:
+                        cwd = json.loads(line).get("cwd")
+                    except ValueError:
+                        continue
+                    if cwd:
+                        break
+                if i > 200:
+                    break
+    except OSError:
+        return None
+    _first_cwd[path] = cwd
+    return cwd
+
+
+def owner_text(text):
+    """(what the owner wrote, kind) for a message DirAI sent: its wrappers taken off. kind: "owner",
+    "scheduled" or "system" (a message from the server, not the owner)."""
+    if text.startswith(_SYSTEM):
+        return text, "system"
+    i = text.find(_LIMIT_RETRY)
+    if text.startswith("(Your previous attempt") and i >= 0:
+        text = text[i + len(_LIMIT_RETRY):]
+    kind = "owner"
+    if text.startswith("(Scheduled run (") and _SCHEDULED_END in text:
+        text, kind = text.split(_SCHEDULED_END, 1)[1], "scheduled"
+    if text.startswith("This is a fresh session") and _FRESH in text:
+        text = text.split(_FRESH, 1)[1]
+    if _NOTES_TAIL in text:
+        text = text.split(_NOTES_TAIL, 1)[0]
+    return text.strip(), kind
+
+
+def _epoch(ts):
+    try:
+        return datetime.datetime.fromisoformat(ts.replace("Z", "+00:00")).timestamp()
+    except (AttributeError, ValueError):
+        return None
+
+
+def _text_of(content):
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list) and all(isinstance(b, dict) for b in content):
+        if any(b.get("type") == "tool_result" for b in content):
+            return None
+        return "\n".join(b.get("text", "") for b in content if b.get("type") == "text")
+    return None
+
+
+def session_turns(path):
+    """The turns of one transcript, oldest first: [{"t", "you", "kind", "reply", "reply_t"}]. A turn
+    starts at a message sent to Claude (not a tool result, a compact summary, a slash command or a
+    skill's text); its reply is the last assistant message with text before the next one. A line
+    that doesn't parse (the live session's last, half written) is skipped."""
+    turns, cur, last_id = [], None, None
+    try:
+        f = open(path, encoding="utf-8", errors="replace")
+    except OSError:
+        return []
+    with f:
+        for line in f:
+            if '"user"' not in line and not ('"assistant"' in line and '"text"' in line):
+                continue     # most lines (tool calls, API records) skip the JSON parse
+            try:
+                d = json.loads(line)
+            except ValueError:
+                continue
+            m = d.get("message") if isinstance(d.get("message"), dict) else {}
+            if d.get("type") == "user":
+                text = _text_of(m.get("content"))
+                if (text is None or not text.strip() or d.get("isMeta") or d.get("isCompactSummary")
+                        or d.get("isSidechain") or text.lstrip().startswith(_NOT_SENT)):
+                    continue
+                t = _epoch(d.get("timestamp"))
+                if t is None:
+                    continue
+                you, kind = owner_text(text)
+                if d.get("entrypoint") == "cli" and kind == "owner":
+                    kind = "terminal"
+                cur, last_id = {"t": t, "you": you, "kind": kind, "reply": "", "reply_t": None}, None
+                turns.append(cur)
+            elif d.get("type") == "assistant" and cur is not None and not d.get("isSidechain"):
+                text = _text_of(m.get("content"))
+                if not text:
+                    continue
+                # one message may come as several lines (one per block): join those, else the last wins
+                cur["reply"] = cur["reply"] + "\n\n" + text if m.get("id") and m.get("id") == last_id else text
+                cur["reply_t"], last_id = _epoch(d.get("timestamp")), m.get("id")
+    return turns
+
+
+def history_turns(folder, before, n=HISTORY_PAGE, known=()):
+    """The n turns of the agent in folder that started before epoch `before`, oldest first, from every
+    transcript whose session started there (also those a New chat ended), and whether older ones
+    remain: (turns, more). known: reply texts the panel already shows (agents.json), dropped from a
+    turn at the seam so it isn't shown twice."""
+    folder = os.path.realpath(folder)
+    found = []
+    for path in glob.glob(os.path.join(TRANSCRIPTS, "*", "*.jsonl")):
+        cwd = session_cwd(path)
+        if cwd and os.path.realpath(cwd) == folder:
+            found.extend(session_turns(path))
+    known = {k.strip() for k in known if k}
+    older = sorted((x for x in found if x["t"] < before), key=lambda x: x["t"])
+    page = older[-n:] if n > 0 else []
+    out = []
+    for x in page:
+        reply = "" if x["reply"].strip() in known else x["reply"]
+        out.append({"t": x["t"], "time": _local(x["t"]), "you": x["you"], "kind": x["kind"],
+                    "reply": reply, "reply_time": _local(x["reply_t"]) if x["reply_t"] else "",
+                    "shown": bool(x["reply"]) and not reply})
+    return out, len(older) > len(page)
+
+
+def _local(t):
+    return datetime.datetime.fromtimestamp(t).strftime("%Y-%m-%d %H:%M:%S")
+
+
 def command_output(text):
     """The output of the shell commands (Bash tool) in transcript lines text: only what a command printed.
     Not the prompt or an automatic message (a "Jobs finished: <id>" message would start a wait on that

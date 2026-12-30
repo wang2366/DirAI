@@ -45,8 +45,8 @@ import jobs
 import page_undo
 import slurm
 import svg_inline
-from claude_run import (Login, LiveRun, RunCancelled, auth_error, context_tokens, job_ids, limit_reset,
-                        run_tokens, signal_group, stop_process, submitted_jobs, transcript)
+from claude_run import (Login, LiveRun, RunCancelled, auth_error, context_tokens, history_turns, job_ids,
+                        limit_reset, run_tokens, signal_group, stop_process, submitted_jobs, transcript)
 from remotes import machine_name
 from dirai_config import load_json
 from agent_permissions import (ALWAYS_DENY, DEFAULT_ALLOW, SCRIPT_HINT, always_denied, covered, denial_rules,
@@ -173,9 +173,10 @@ SCHEDULED_PROMPT = (
     "compare.)\n\n")
 # Thread entries older than this are dropped (housekeeping, prune_threads()): index.html itself is the
 # record, and an hourly repeat would otherwise grow agents.json without end. The last KEEP_LAST
-# entries stay whatever their age (a New chat quotes them).
-THREAD_KEEP_S = 7 * 86400
-KEEP_LAST = 6
+# entries stay whatever their age (a New chat quotes the last 6 of them: fresh_prompt keep). A month of
+# the tree is ~1 MB. Older chat is still in the transcripts: the panel loads it on scroll-up (history()).
+THREAD_KEEP_S = 30 * 86400     # a month (was 7 days, until 2026-12-30)
+KEEP_LAST = 30                  # was 6
 # Messages the owner sends while the agent is busy (working or queued) wait in its inbox, st["inbox"]
 # ([{"id", "time", "text", "selection"?}], oldest first; shown in the panel, editable until sent), and go
 # as the next message when the run ends with a reply: one as it is, several as one numbered message
@@ -707,6 +708,21 @@ class Agents:
             return False
         dirai_config.set_tree_option(self.root, "permissions", mode)
         return True
+
+    def history(self, agent, before=None):
+        """A page of the agent's chat older than its thread in agents.json, read from its Claude transcripts
+        (claude_run.history_turns): {"turns", "more", "before"}. before: the epoch of the oldest turn the
+        panel has (its next page), or None for the page just before the thread's oldest entry. The thread
+        is read under the lock; the transcripts after it, so a slow read holds up nothing."""
+        with self.lock:
+            thread = (self._load().get(agent) or {}).get("thread") or []
+        known = [m.get("text", "") for m in thread if m.get("role") == "claude"]
+        if before is None:
+            times = [chat_epoch(m.get("time")) for m in thread]
+            times = [t for t in times if t is not None]
+            before = min(times) if times else time.time() + 60
+        turns, more = history_turns(os.path.join(self.root, agent), before, known=known)
+        return {"turns": turns, "more": more, "before": turns[0]["t"] if turns else before}
 
     def state(self, agent):
         available = available_models()     # may ask Ollama, so outside the lock
