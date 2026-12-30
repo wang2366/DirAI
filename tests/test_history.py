@@ -100,6 +100,34 @@ class HistoryTurnsTest(unittest.TestCase):
             ("typed in a terminal", "terminal", ""),
             ("never answered", "owner", "")])
 
+    def test_selection_and_notes_folded(self):
+        """As the live chat shows them: the owner's words, the selection and sticky notes apart
+        (the panel folds them), the server's words to the agent gone."""
+        from agent_prompts import fresh_prompt, notes_prompt, selection_prompt, QUEUED_PROMPT
+        sel = {"text": "line one\n\nline three", "heading": "Why R(E) is spiky", "lines": [234, 236]}
+        filesel = {"text": "echo two", "file": "run.sh", "lines": [2, 2], "near": ["a ", " b"]}
+        m = claude_run.owner_message
+        self.assertEqual(m("(The owner undid or redid some of your latest changes to index.html; re-read it before "
+                           "editing.)\n\n" + selection_prompt(sel, "have you proved this?")),
+                         {"kind": "owner", "text": "have you proved this?", "selection": sel})
+        self.assertEqual(m(selection_prompt(filesel, "say three")),
+                         {"kind": "owner", "text": "say three",
+                          "selection": {"text": "echo two", "file": "run.sh", "lines": [2, 2]}})
+        notes = notes_prompt([(1, sel, "fix this", []), (2, {"text": "Rates", "heading": "H"}, "",
+                                                         [{"who": "agent", "text": "done", "time": "t"}])],
+                             selection_prompt(filesel, "and this"))
+        self.assertEqual(m(notes), {"kind": "owner", "text": "and this",
+                                    "selection": {"text": "echo two", "file": "run.sh", "lines": [2, 2]},
+                                    "notes": [{"n": 1, "text": sel["text"], "note": "fix this"},
+                                              {"n": 2, "text": "Rates", "note": ""}]})
+        req = notes_prompt([(3, None, {"n": 3, "from": "x/y", "note": "your rate?", "text": "R=5"}, [])], "")
+        self.assertEqual(m(req)["notes"], [{"n": 3, "text": "", "note": "your rate?", "from": "x/y"}])
+        thread = [{"role": "user", "time": "t", "text": "old"}, {"role": "claude", "time": "t", "text": "old reply"}]
+        self.assertEqual(m(fresh_prompt(thread, selection_prompt(sel, "new")))["text"], "new")
+        queued = QUEUED_PROMPT % (2, "1) " + selection_prompt(sel, "first") + "\n\n2) " + notes_prompt(
+            [(4, sel, "n4", [])], "second"))
+        self.assertEqual(m(queued), {"kind": "owner", "text": "1) first\n\n2) second [sticky notes 4]"})
+
     def test_seam_paging_and_owner(self):
         other = os.path.join(self.tmp.name, "tree", "a_b")
         self.write("s1", [x for i in range(25) for x in (user(T0 + 10 * i, "q%d" % i, self.folder),
