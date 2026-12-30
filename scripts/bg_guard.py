@@ -20,14 +20,24 @@ DETACHERS = {"nohup", "setsid", "disown", "daemonize", "start-stop-daemon"}
 SHELLS = {"bash", "sh", "zsh", "dash"}
 
 
-def tokens(cmd):
-    lex = shlex.shlex(cmd, posix=True, punctuation_chars=";&|()<>")
-    lex.whitespace_split = True
+PUNCT = ";&|()<>"
+# Before Python 3.8, whitespace_split ignores punctuation_chars ("fit.py)&" stays one word, so "(x)&" got
+# through on a 3.6 server): there, split on whitespace and punctuation by hand, any other character a word one
+OLD_SHLEX = sys.version_info < (3, 8)
+WORDCHARS = "".join(chr(c) for c in range(33, 127) if chr(c) not in PUNCT + "'\"\\")
+
+
+def tokens(cmd, old=None):
+    lex = shlex.shlex(cmd, posix=True, punctuation_chars=PUNCT)
+    if OLD_SHLEX if old is None else old:
+        lex.wordchars += WORDCHARS
+    else:
+        lex.whitespace_split = True
     lex.commenters = ""
     out = []
     for t in lex:
         # a run of punctuation is one token ("&;", ")&"): split off the separators, keep redirections whole
-        if t and all(c in ";&|()<>" for c in t) and t not in ("&&", "||", "|&", ">&", "&>", "&>>", "<&", ">>", "<<"):
+        if t and all(c in PUNCT for c in t) and t not in ("&&", "||", "|&", ">&", "&>", "&>>", "<&", ">>", "<<"):
             out.extend(t)
         else:
             out.append(t)

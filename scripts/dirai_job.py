@@ -99,7 +99,7 @@ def run(args):
         if not data.strip():
             sys.exit("dirai_job: the job did not start")
         print("Submitted local job %s (pid %s): %s\nlog: %s" % (jid, data.decode().strip(),
-                                                                shlex.join(args.cmd), log))
+                                                                " ".join(shlex.quote(a) for a in args.cmd), log))
         return
     os.close(r)
     os.setsid()                                      # its own session: not killed with the agent's run
@@ -107,7 +107,7 @@ def run(args):
         os._exit(0)
     pid = os.getpid()
     jobs._write(rec_path, {"id": jid, "kind": "local", "name": args.name or os.path.basename(args.cmd[0]),
-                           "cmd": shlex.join(args.cmd), "workdir": cwd, "log": log, "mem": args.mem, "pid": pid, "sid": pid,
+                           "cmd": " ".join(shlex.quote(a) for a in args.cmd), "workdir": cwd, "log": log, "mem": args.mem, "pid": pid, "sid": pid,
                            "start": jobs.proc_start(pid), "started": time.time()})
     os.write(w, str(pid).encode())
     os.close(w)
@@ -155,7 +155,8 @@ def cancel(args):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    sub = ap.add_subparsers(dest="what", required=True)
+    sub = ap.add_subparsers(dest="what")
+    sub.required = True   # not add_subparsers(required=...): Python 3.6 lacks it
     p = sub.add_parser("run")
     p.add_argument("--name")
     p.add_argument("--log")

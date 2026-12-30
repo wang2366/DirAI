@@ -37,6 +37,20 @@ def tool(t, cwd):
 T0 = 1_700_000_000
 
 
+class EpochTest(unittest.TestCase):
+    """Transcript timestamps without datetime.fromisoformat, which the server's Python 3.6 lacks."""
+    def test_forms(self):
+        e = claude_run._epoch
+        self.assertEqual(e("2023-11-14T22:13:20Z"), T0)
+        self.assertAlmostEqual(e("2023-11-14T22:13:20.345Z"), T0 + 0.345, places=6)
+        self.assertEqual(e("2023-11-14T23:13:20+01:00"), T0)
+        self.assertEqual(e("2023-11-14T20:43:20-0130"), T0)
+        self.assertEqual(e("2023-11-14T22:13:20"), T0)            # no offset: UTC
+        self.assertEqual(e(iso(T0 + 5)), T0 + 5)
+        for bad in (None, 5, "", "yesterday", "2023-13-01T00:00:00Z", "2023-11-14 22:13:20Z"):
+            self.assertIsNone(e(bad), bad)
+
+
 class HistoryTurnsTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()

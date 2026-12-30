@@ -65,6 +65,20 @@ class BgGuard(unittest.TestCase):
                              stdout=subprocess.PIPE, universal_newlines=True, timeout=20).stdout
         return json.loads(out)["hookSpecificOutput"] if out.strip() else None
 
+    def test_tokens_before_python_38(self):
+        # the hand split used before 3.8 (whitespace_split ignores punctuation_chars there) gives the same tokens
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("bg_guard", self.GUARD)
+        g = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(g)
+        self.assertEqual(g.tokens("(python3 fit.py)&", old=True), ["(", "python3", "fit.py", ")", "&"])
+        if sys.version_info < (3, 8):
+            return   # the other way is the one that is wrong here: nothing to compare with
+        for cmd in ("(python3 fit.py)&", "nohup python3 /a/b-c/fit.py --n=3 > fit.log 2>&1 &", "a&&b||c;d|e",
+                    "bash -c 'sleep 100 &'", "echo \"a & b\" x\\ y", "cd /a/b && env X=1 nohup x",
+                    "python3 a.py; disown", "ls ~/x*.py $HOME {a,b} @x %y ^z !w ?v", "cat <<< 'x' >> f &> g"):
+            self.assertEqual(g.tokens(cmd, old=True), g.tokens(cmd, old=False), cmd)
+
     def test_refuses_background_work(self):
         for cmd in ("nohup python3 fit.py > fit.log 2>&1 &", "python3 fit.py &", "setsid python3 fit.py",
                     "cd /a/b && nohup bash run.sh", "env X=1 nohup x", "sleep 100 & echo started",

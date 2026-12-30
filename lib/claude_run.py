@@ -297,11 +297,24 @@ def owner_text(text):
     return text.strip(), kind
 
 
+_ISO = re.compile(r"(\d{4})-(\d\d)-(\d\d)T(\d\d):(\d\d):(\d\d)(\.\d+)?(Z|[+-]\d\d:?\d\d)?$")
+
+
 def _epoch(ts):
-    try:
-        return datetime.datetime.fromisoformat(ts.replace("Z", "+00:00")).timestamp()
-    except (AttributeError, ValueError):
+    """'2026-10-28T09:01:02.345Z' -> epoch seconds, or None. Not fromisoformat, which Python 3.6 (the
+    server's on RHEL 8) lacks: there every turn of the history was dropped. No offset counts as UTC."""
+    m = _ISO.match(ts) if isinstance(ts, str) else None
+    if not m:
         return None
+    try:
+        t = datetime.datetime(*(int(x) for x in m.groups()[:6]), tzinfo=datetime.timezone.utc).timestamp()
+    except ValueError:   # e.g. month 13
+        return None
+    z = m.group(8)
+    if z and z != "Z":
+        off = z[1:].replace(":", "")
+        t -= (1 if z[0] == "+" else -1) * (int(off[:2]) * 3600 + int(off[2:]) * 60)
+    return t + float(m.group(7) or 0)
 
 
 def _text_of(content):
