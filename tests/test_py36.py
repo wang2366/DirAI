@@ -24,6 +24,7 @@ NEWER = [
     (r"\bThreadingHTTPServer\b", "http.server.ThreadingHTTPServer", "3.7"),
     (r"\.reconfigure\(", "TextIOWrapper.reconfigure", "3.7"),
     (r":=", "assignment expression", "3.8"),
+    (r"\badd_subparsers\([^)]*\brequired\s*=", "add_subparsers(required=)", "3.7"),
 ]
 
 

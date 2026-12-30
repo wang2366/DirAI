@@ -155,7 +155,8 @@ def cancel(args):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    sub = ap.add_subparsers(dest="what", required=True)
+    sub = ap.add_subparsers(dest="what")
+    sub.required = True   # not add_subparsers(required=...): Python 3.6 lacks it
     p = sub.add_parser("run")
     p.add_argument("--name")
     p.add_argument("--log")
