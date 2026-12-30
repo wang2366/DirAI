@@ -218,6 +218,26 @@ class Server(unittest.TestCase):
         self.assertIn("error", self.post("permissions", {"mode": "yolo"}))
         self.assertEqual(self.get_raw("/_review/state?agent=nope", owner=True)[0], 404)
 
+    def test_history_endpoint(self):
+        """The panel's scroll-up (claude_run.history_turns): the owner only, the agent's own transcripts only."""
+        util.write(os.path.join(self.root, "hist1", "index.html"), "<html><body>h</body></html>")
+        folder = os.path.realpath(os.path.join(self.root, "hist1"))
+        lines = [{"type": "user", "timestamp": "2026-11-01T10:00:00Z", "cwd": folder, "message": {"content": "old q"}},
+                 {"type": "assistant", "timestamp": "2026-11-01T10:00:05Z", "cwd": folder,
+                  "message": {"id": "m1", "content": [{"type": "text", "text": "old r"}]}}]
+        util.write(os.path.join(os.environ["CLAUDE_CONFIG_DIR"], "projects", "-hist1", "s.jsonl"),
+                   "".join(json.dumps(x) + "\n" for x in lines))
+        got = self.api("history", agent="hist1")
+        self.assertEqual([(x["you"], x["reply"]) for x in got["turns"]], [("old q", "old r")])
+        self.assertFalse(got["more"])
+        self.assertEqual(self.api("history", agent="hist1", before=got["before"])["turns"], [])
+        self.assertEqual(self.get_raw("/_review/history?agent=hist1")[0], 404)              # not the owner
+        self.assertEqual(self.get_raw("/_review/history?agent=../x", owner=True)[0], 404)  # not an agent here
+        self.assertEqual(self.get_raw("/_review/history?agent=hist1&before=x", owner=True)[0], 400)
+        page = "www/shares/bob/repo/agents/h"                                              # someone else's agent
+        util.write(os.path.join(self.root, page, "index.html"), "<html><body>s</body></html>")
+        self.assertEqual(self.get_raw("/_review/history?agent=" + page, owner=True)[0], 404)
+
     def test_agent_card_for_the_tree_tab(self):
         card = ('<h1>c</h1><!-- dirai:card --><details id="dirai-card"><dl><dt>Objective</dt><dd>Find <b>it</b>.</dd>'
                 '<dt>Result</dt><dd>42 &plusmn; 1</dd><dt>Open</dt><dd>none</dd><dt>Updated</dt><dd>2026-10-28</dd></dl>'

@@ -616,6 +616,16 @@ class HtmlOnlyHandler(http.server.SimpleHTTPRequestHandler):
             have = set(AGENTS.colleagues(agent))
             found = colleague_search.search(colleague_search.load_index(ROOT), q.get("q", [""])[0], exclude=agent)
             return self.send_json({"results": [dict(r, added=r["path"] in have) for r in found]})
+        if action == "history":   # the panel's scroll-up: older chat than agents.json keeps, from the transcripts
+            agent = self.agent_key(agent_param(q))
+            if agent is None or (agent + "/").startswith(SHARED):    # someone else's agent: no chat
+                return self.send_error(404)
+            before = q.get("before", [""])[0]
+            try:
+                before = float(before) if before else None
+            except ValueError:
+                return self.send_error(400)
+            return self.send_json(AGENTS.history(agent, before))
         if action == "dirs":      # folder autocomplete for New agent
             return self.send_json(list_dirs(q.get("prefix", [""])[0]))
         if action == "state":

@@ -139,6 +139,7 @@ reloads with the changed lines highlighted (removed ones in red, collapsed) when
 <tr><td>Auto compact</td><td>No button: when a run ends past the context limit (default 100K, per tree and per agent), DirAI runs
 Claude Code's <code>/compact</code>, so the session continues with fewer tokens per message.</td></tr>
 <tr><td><b>New chat</b></td><td>Next message starts a fresh session that re-reads <code>index.html</code> and the last few messages.</td></tr>
+<tr><td><b>Earlier messages</b></td><td>The chat keeps a month (at least the last 30 entries). Scroll up to the top, or click this, for older ones: read from Claude's transcripts 20 at a time, tagged "from transcript", without their costs and asks. They are only shown, never saved. Claude Code deletes transcripts older than <code>cleanupPeriodDays</code> (30 days by default) in <code>~/.claude/settings.json</code>; raise it to keep them.</td></tr>
 <tr><td><b>Allow once</b> / <b>Always allow</b></td><td>Shown when Claude was blocked from something. See <a href="#guide-access">access</a>.</td></tr>
 <tr><td><b>Colleagues</b></td><td>Other agents this one may read and whose grants it shares. See <a href="#guide-access">access</a>.</td></tr>
 <tr><td><b>Permissions</b></td><td>At the end of the summary card, collapsed: what this agent was granted. See <a href="#guide-grants-where">where grants are kept</a>.</td></tr>

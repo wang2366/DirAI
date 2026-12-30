@@ -623,13 +623,13 @@ class AgentsTest(unittest.TestCase):
         self.rv._genai_done("p")
 
     def test_prune_threads(self):
-        old = (datetime.datetime.now() - datetime.timedelta(days=8)).strftime("%Y-%m-%d %H:%M:%S")
-        thread = [{"role": "system", "time": old, "text": str(i)} for i in range(10)]
+        old = (datetime.datetime.now() - datetime.timedelta(days=31)).strftime("%Y-%m-%d %H:%M:%S")
+        thread = [{"role": "system", "time": old, "text": str(i)} for i in range(40)]
         thread.append({"role": "system", "time": agents.now(), "text": "new"})
         with open(os.path.join(self.root, "www", "agents.json"), "w") as f:
             json.dump({"p": {"status": "read", "thread": thread}}, f)
         self.rv.prune_threads()
-        self.assertEqual(self.texts(), ["5", "6", "7", "8", "9", "new"])
+        self.assertEqual(self.texts(), [str(i) for i in range(11, 40)] + ["new"])
 
     def test_permissions_mode(self):
         self.assertEqual(self.rv.permissions(), "allowlist")
