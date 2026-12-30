@@ -165,12 +165,17 @@ ignore_generated() {   # list DirAI's generated files in the tree's .gitignore (
     return 0
 }
 
-register() {   # on init and start: the rules link, CLAUDE.md, .gitignore, the list of trees
+keep_transcripts() {   # cleanupPeriodDays in ~/.claude/settings.json when missing: the transcripts hold chat history
+    python3 "$TOOL/lib/keep_transcripts.py"
+}
+
+register() {   # on init and start: the rules link, CLAUDE.md, .gitignore, transcripts kept, the list of trees
     mkdir -p "$CONFIG_DIR" "$(dirname "$RULE_LINK")"
     ln -sfn "$TOOL/AGENT_RULE.md" "$RULE_LINK"   # repoint it if this checkout moved
     ln -sfn "$TOOL/AGENT_RULE.md" "$OLD_LINK"
     update_import
     ignore_generated
+    keep_transcripts
     grep -qxF "$ROOT" "$TREES_FILE" 2>/dev/null || echo "$ROOT" >> "$TREES_FILE"
 }
 
@@ -285,6 +290,7 @@ serve_from() {   # serve_from NODE PID: the DirAI folder whose dirai_serve is th
 restart() {
     local port; port=$(cfg port)
     read_host || { echo "Not running (no $HOST_FILE). Start it with: DirAI start"; return 1; }
+    keep_transcripts   # an update reaches a running tree by restart, which doesn't register
     # A USR1 reloads server.py from the folder the wrapper was started from. From another folder than
     # the one this DirAI runs from (an update went there), that would reload the old code: stop + start.
     local from here; from=$(serve_from "$NODE" "$PID"); here=$(cd "$TOOL" && pwd -P)
