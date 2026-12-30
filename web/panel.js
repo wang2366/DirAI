@@ -588,11 +588,13 @@
   // Older chat than agents.json keeps (a month, agents.py THREAD_KEEP_S): pages of 20 turns read from the
   // transcripts (/_review/history, claude_run.history_turns), asked for when you scroll up near the top,
   // the next one as soon as you pass half of the oldest page (or with "Earlier messages"). Kept in this
-  // tab only, never saved; the chat's own colours, with "from transcript" in the meta line.
+  // tab only, never saved; the chat's own colours, with "from transcript" in the meta line. A message's
+  // selection and sticky notes come folded, as in the chat (claude_run.owner_message).
   const older = {turns: [], more: true, busy: false, before: null, lastTop: 0, lastH: 0};
   const OLD_WHO = {owner: "user", terminal: "user (in a terminal)", scheduled: "user (scheduled)", system: "system"};
   function olderMsg(x) {
-    const you = `<div class="rv-msg rv-${x.kind === "system" ? "system" : "user"}"><div class="rv-meta">${OLD_WHO[x.kind] || "user"} · ${esc(x.time)} · from transcript</div>${replyHtml({text: x.you, time: "old-u" + x.t})}</div>`;
+    const you = `<div class="rv-msg rv-${x.kind === "system" ? "system" : "user"}"><div class="rv-meta">${OLD_WHO[x.kind] || "user"} · ${esc(x.time)} · from transcript</div>` +
+      `${x.selection ? selHtml(x.selection) : ""}${x.notes ? notesHtml(x.notes) : ""}${x.you ? replyHtml({text: x.you, time: "old-u" + x.t}) : ""}</div>`;
     if (x.shown) return you;     // its reply is the oldest one in the chat below
     return you + `<div class="rv-msg rv-claude"><div class="rv-meta">claude${x.reply_time ? " · " + esc(x.reply_time) : ""} · from transcript</div>` +
       `${x.reply ? replyHtml({text: x.reply, time: "old-r" + x.t}) : "(no reply)"}</div>`;

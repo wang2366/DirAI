@@ -15,8 +15,11 @@ for (let i = 0; i < 12; i++)
               {role: "claude", time: "2026-12-30 10:" + String(10 + i) + ":30", text: "recent r" + i});
 const state = () => ({status: "read", thread, denials: [], models: ["opus"], model: "opus", auto_compact_choices: [0],
                       auto_compact: 0, ui: 1, notes: []});
-const turn = i => ({t: 1e9 + i, time: "2026-11-01 09:00:" + String(i).padStart(2, "0"), you: "old q" + i, kind: "owner",
-                    reply: "old r" + i, reply_time: "2026-11-01 09:01:00", shown: false});
+const turn = i => Object.assign({t: 1e9 + i, time: "2026-11-01 09:00:" + String(i).padStart(2, "0"), you: "old q" + i, kind: "owner",
+                    reply: "old r" + i, reply_time: "2026-11-01 09:01:00", shown: false},
+  // one with a selection, one with sticky notes (claude_run.owner_message): folded, as in the chat
+  i === 7 ? {selection: {text: "the selected line", heading: "Fit results", lines: [3, 3]}} : {},
+  i === 8 ? {you: "", notes: [{n: 2, text: "noted text", note: "fix it"}]} : {});
 const asked = [];
 
 let failed = 0;
@@ -66,6 +69,11 @@ const check = (ok, what) => { console.log((ok ? "ok   " : "FAIL ") + what); if (
   const bg = await page.evaluate(() => ["#rv-older .rv-user", "#rv-thread > .rv-user"]
     .map(s => getComputedStyle(document.querySelector(s)).backgroundColor));
   check(bg[0] === bg[1], "the same colour as the chat: " + bg.join(" vs "));
+  const folded = await page.evaluate(() => [...document.querySelectorAll("#rv-older .rv-user details.rv-sel")]
+    .map(d => [d.open, d.querySelector("summary").textContent, d.closest(".rv-msg").textContent]));
+  check(folded.length === 2 && folded.every(f => !f[0]), "a selection and notes, folded: " + folded.length);
+  check(folded.length === 2 && folded[0][1].includes('Selected text (1 line) · near "Fit results" · line 3') &&
+        folded[0][2].includes("old q7") && folded[1][1].includes("Sticky note 2"), "as the chat shows them: " + JSON.stringify(folded));
   // click for the next page: the last 5, then the start of history
   await page.click("[data-older]");
   // wait for the page itself (the "↑ older" divider is already there and matches .rv-seam.rv-meta)

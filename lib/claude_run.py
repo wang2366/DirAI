@@ -248,10 +248,23 @@ def transcript(session_id):
 HISTORY_PAGE = 20
 _NOT_SENT = ("<local-command", "<command-name>", "<command-message>", "Base directory for this skill:")
 _SYSTEM = ("(Automatic message from the DirAI server", "Before you finish:", "The owner granted these permissions:")
-_FRESH = "\n\n--- end ---\n\nNew message:\n"           # agent_prompts.fresh_prompt
+_FRESH = "\n--- end ---\n\nNew message:\n"             # agent_prompts.fresh_prompt
 _SCHEDULED_END = "so the next run can compare.)\n\n"   # agents.SCHEDULED_PROMPT
 _LIMIT_RETRY = "cut off by the Claude usage limit. Check what is already done before continuing.)\n\n"
 _NOTES_TAIL = "\n\nAnswer each note on the note itself"  # agent_prompts.notes_prompt's instructions
+# agents.py's page_note: what the server tells the agent in front of the owner's message
+_PAGE_NOTE = re.compile(r"\((?:The owner undid or redid|Request \d+ from|Your request \d+ to|"
+                        r"The owner rejected your request)[^\n]*\)\n\n")
+# agent_prompts.selection_prompt; notes_prompt; request_part; QUEUED_PROMPT
+_SEL_HEAD = re.compile(r"The owner selected this text in ([^\n]*?):\n")
+_SEL_MSG = "\nTheir message about it:\n"
+_NOTES_HEAD = re.compile(r"(?:The owner left|Agents? .+? asked you, and the owner sent) \d+ sticky notes? on your page "
+                         r"\(notes? [\d, ]+\)\. Handle each one\.\n\n")
+_NOTE_START = re.compile(r"(?:^|\n\n)Note (\d+)\. (?=The owner selected this text in |A request from agent )")
+_NOTES_MSG = "\n\nTheir message with the notes:\n"
+_NO_NOTE = "(no note: just this selection;"
+_QUEUED = re.compile(r"The owner sent these (\d+) messages while you were working on the previous one\. "
+                     r"Handle them together, in order:\n\n")
 _first_cwd = {}
 
 
@@ -282,19 +295,106 @@ def session_cwd(path):
 def owner_text(text):
     """(what the owner wrote, kind) for a message DirAI sent: its wrappers taken off. kind: "owner",
     "scheduled" or "system" (a message from the server, not the owner)."""
+    m = owner_message(text)
+    return m["text"], m["kind"]
+
+
+def owner_message(text):
+    """A message DirAI sent, as the chat showed it when it went: {"text", "kind"}, plus "selection"
+    ({"text", "heading", "file", "lines"}) and "notes" ([{"n", "text", "note", "from"}]) when it had
+    them, which the panel shows folded (📎 Selected text, 📌 Sticky notes) as in the live chat, with
+    the server's own words to the agent (page notes, the notes' instructions, the earlier thread of a
+    new chat) taken off. kind: "owner", "scheduled" or "system" (from the server, not the owner)."""
     if text.startswith(_SYSTEM):
-        return text, "system"
-    i = text.find(_LIMIT_RETRY)
-    if text.startswith("(Your previous attempt") and i >= 0:
-        text = text[i + len(_LIMIT_RETRY):]
+        return {"text": text.strip(), "kind": "system"}
     kind = "owner"
-    if text.startswith("(Scheduled run (") and _SCHEDULED_END in text:
-        text, kind = text.split(_SCHEDULED_END, 1)[1], "scheduled"
-    if text.startswith("This is a fresh session") and _FRESH in text:
-        text = text.split(_FRESH, 1)[1]
-    if _NOTES_TAIL in text:
-        text = text.split(_NOTES_TAIL, 1)[0]
-    return text.strip(), kind
+    while True:       # the wrappers around it, outermost first
+        i = text.find(_LIMIT_RETRY)
+        m = _PAGE_NOTE.match(text)
+        if text.startswith("(Your previous attempt") and i >= 0:
+            text = text[i + len(_LIMIT_RETRY):]
+        elif m:
+            text = text[m.end():]
+        elif text.startswith("(Scheduled run (") and _SCHEDULED_END in text:
+            text, kind = text.split(_SCHEDULED_END, 1)[1], "scheduled"
+        elif text.startswith("This is a fresh session") and _FRESH in text:
+            text = text.split(_FRESH, 1)[1]
+        else:
+            break
+    out = {"kind": kind}
+    q = _QUEUED.match(text)
+    if q:             # agents.send_inbox: shown as "1) text\n\n2) text [sticky notes 3]"
+        parts = re.split(r"\n\n(?=\d+\) )", text[q.end():])
+        shown = []
+        for k, p in enumerate(parts, 1):
+            p = re.sub(r"^\d+\) ", "", p)
+            x = _notes_part(p)
+            shown.append("%d) %s" % (k, x["text"] + (" [sticky notes %s]" % ", ".join(str(n["n"]) for n in x["notes"])
+                                                     if x.get("notes") else "")))
+        out["text"] = "\n\n".join(shown)
+        return out
+    out.update(_notes_part(text))
+    return out
+
+
+def _notes_part(text):
+    """{"text"} of one message, with its "notes" and "selection" when it has them (owner_message)."""
+    out = {}
+    if _NOTES_HEAD.match(text):
+        body = text.split(_NOTES_TAIL, 1)[0]
+        text = ""
+        if _NOTES_MSG in body:
+            body, text = body.split(_NOTES_MSG, 1)
+        starts = list(_NOTE_START.finditer(body))
+        notes = []
+        for k, s in enumerate(starts):
+            part = body[s.end():starts[k + 1].start() if k + 1 < len(starts) else len(body)]
+            part = part.split("\n\nThe exchange on this note so far", 1)[0]
+            n = int(s.group(1))
+            if part.startswith("A request from agent "):
+                who, _, note = part[len("A request from agent "):].partition(", sent by the owner:\n")
+                notes.append({"n": n, "text": "", "note": note.split("\n\nIt is about ", 1)[0]
+                              .split("\n\nThe previous request from ", 1)[0].strip(), "from": who})
+                continue
+            sel = _selection(part)
+            if sel:
+                note = sel[1].strip()
+                notes.append({"n": n, "text": sel[0]["text"][:300], "note": "" if note.startswith(_NO_NOTE) else note})
+        if notes:
+            out["notes"] = notes
+        else:          # not a form this knows: the message as sent, but for the instructions
+            text = body + (_NOTES_MSG + text if text else "")
+    sel = _selection(text)
+    if sel:
+        out["selection"], text = sel
+    out["text"] = text.strip()
+    return out
+
+
+def _selection(text):
+    """(selection, the owner's message) of a selection_prompt() text, or None."""
+    m = _SEL_HEAD.match(text)
+    if not m:
+        return None
+    lines, rest = [], text[m.end():].split("\n")
+    while rest and (rest[0].startswith("> ") or rest[0] == ">"):
+        lines.append(rest.pop(0)[2:])
+    after = "\n" + "\n".join(rest)
+    if _SEL_MSG not in after:
+        return None
+    head = m.group(1)
+    name = re.split(r", a diagram in index\.html|, in a chart a script| \((?:near the heading|source line|element id)",
+                    head, 1)[0]
+    sel = {"text": "\n".join(lines)}
+    h = re.search(r'near the heading "(.*?)"(?:, source line|, element id|\)$)', head)
+    if h:
+        sel["heading"] = h.group(1)
+    ln = re.search(r"source lines? (\d+)(?:-(\d+))?", head[len(name):])
+    if ln:
+        sel["lines"] = [int(ln.group(1)), int(ln.group(2) or ln.group(1))]
+    if name != "index.html":
+        sel["file"] = name
+    return sel, after.split(_SEL_MSG, 1)[1]
 
 
 _ISO = re.compile(r"(\d{4})-(\d\d)-(\d\d)T(\d\d):(\d\d):(\d\d)(\.\d+)?(Z|[+-]\d\d:?\d\d)?$")
@@ -354,10 +454,12 @@ def session_turns(path):
                 t = _epoch(d.get("timestamp"))
                 if t is None:
                     continue
-                you, kind = owner_text(text)
+                msg = owner_message(text)
+                kind = msg["kind"]
                 if d.get("entrypoint") == "cli" and kind == "owner":
                     kind = "terminal"
-                cur, last_id = {"t": t, "you": you, "kind": kind, "reply": "", "reply_t": None}, None
+                cur, last_id = dict({"t": t, "you": msg["text"], "kind": kind, "reply": "", "reply_t": None},
+                                    **{k: msg[k] for k in ("selection", "notes") if k in msg}), None
                 turns.append(cur)
             elif d.get("type") == "assistant" and cur is not None and not d.get("isSidechain"):
                 text = _text_of(m.get("content"))
@@ -386,9 +488,10 @@ def history_turns(folder, before, n=HISTORY_PAGE, known=()):
     out = []
     for x in page:
         reply = "" if x["reply"].strip() in known else x["reply"]
-        out.append({"t": x["t"], "time": _local(x["t"]), "you": x["you"], "kind": x["kind"],
-                    "reply": reply, "reply_time": _local(x["reply_t"]) if x["reply_t"] else "",
-                    "shown": bool(x["reply"]) and not reply})
+        out.append(dict({"t": x["t"], "time": _local(x["t"]), "you": x["you"], "kind": x["kind"],
+                         "reply": reply, "reply_time": _local(x["reply_t"]) if x["reply_t"] else "",
+                         "shown": bool(x["reply"]) and not reply},
+                        **{k: x[k] for k in ("selection", "notes") if k in x}))
     return out, len(older) > len(page)
 
 
