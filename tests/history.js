@@ -7,7 +7,8 @@ const path = require("path");
 const { chromium } = require("playwright");
 const WEB = path.join(__dirname, "..", "web");
 
-const PAGE = `<html><body><h1>A</h1><script src="/_review/panel.js" data-agent="a"></script></body></html>`;
+// as the server serves an agent page: panel.js calls tab_alert.js's diraiTabAlert on every render
+const PAGE = `<html><body><h1>A</h1><script src="/_review/tab_alert.js"></script><script src="/_review/panel.js" data-agent="a"></script></body></html>`;
 const thread = [];
 for (let i = 0; i < 12; i++)
   thread.push({role: "user", time: "2026-12-30 10:" + String(10 + i) + ":00", text: "recent q" + i},
@@ -29,7 +30,8 @@ const check = (ok, what) => { console.log((ok ? "ok   " : "FAIL ") + what); if (
   await page.route("**/*", r => {
     const u = new URL(r.request().url()), json = o => r.fulfill({contentType: "application/json", body: JSON.stringify(o)});
     if (u.pathname === "/") return r.fulfill({contentType: "text/html; charset=utf-8", body: PAGE});
-    if (u.pathname === "/_review/panel.js") return r.fulfill({contentType: "text/javascript; charset=utf-8", body: fs.readFileSync(path.join(WEB, "panel.js"), "utf8")});
+    const js = u.pathname.match(/^\/_review\/(panel|tab_alert)\.js$/);
+    if (js) return r.fulfill({contentType: "text/javascript; charset=utf-8", body: fs.readFileSync(path.join(WEB, js[1] + ".js"), "utf8")});
     if (u.pathname === "/_review/state") return json(state());
     if (u.pathname === "/_review/history") {
       const before = u.searchParams.get("before");
@@ -42,7 +44,10 @@ const check = (ok, what) => { console.log((ok ? "ok   " : "FAIL ") + what); if (
   });
   await page.goto("http://dirai.test/");
   await page.click("#rv-btn");
-  await page.waitForSelector("#rv-thread .rv-msg");
+  await page.waitForSelector("#rv-thread .rv-msg").catch(e => {   // say why: the page's errors
+    console.log("page errors: " + errors.join("; "));
+    throw e;
+  });
   check(asked.length === 0, "opening the panel asks for nothing");
   check(await page.isVisible("[data-older]"), "an Earlier messages button at the top");
   // scroll up to the top: the first page comes, above the chat, and what was at the top stays in view
