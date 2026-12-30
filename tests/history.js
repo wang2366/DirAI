@@ -68,7 +68,9 @@ const check = (ok, what) => { console.log((ok ? "ok   " : "FAIL ") + what); if (
   check(bg[0] === bg[1], "the same colour as the chat: " + bg.join(" vs "));
   // click for the next page: the last 5, then the start of history
   await page.click("[data-older]");
-  await page.waitForSelector("#rv-older .rv-seam.rv-meta");
+  // wait for the page itself (the "↑ older" divider is already there and matches .rv-seam.rv-meta)
+  await page.waitForFunction(() => document.querySelector("#rv-older").textContent.includes("Start of history"), null, {timeout: 10000})
+    .catch(() => {});
   check(asked[1] === String(1e9 + 5), "the next page starts before the oldest turn shown: " + asked[1]);
   check(await page.evaluate(() => document.querySelector("#rv-older").textContent.includes("Start of history")), "Start of history at the end");
   check(await page.evaluate(() => document.querySelectorAll("#rv-older .rv-msg").length) === 50, "all 25 turns shown");
