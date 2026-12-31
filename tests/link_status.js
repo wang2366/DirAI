@@ -3,7 +3,7 @@
 // alone. The /_review API is mocked. Exits 1 on a failure.
 const fs = require("fs");
 const path = require("path");
-const { chromium } = require("playwright");
+const launch = require("./launch");
 const WEB = path.join(__dirname, "..", "web");
 
 const PAGE = `<html><head><title>me</title></head><body><main><h1>Me</h1><table>
@@ -25,7 +25,7 @@ let failed = 0;
 const check = (ok, what) => { console.log((ok ? "ok   " : "FAIL ") + what); if (!ok) failed++; };
 
 (async () => {
-  const browser = await chromium.launch(fs.existsSync("/opt/pw-browsers/chromium") ? {executablePath: "/opt/pw-browsers/chromium"} : {});
+  const browser = await launch();
   const page = await browser.newPage();
   const errors = [];
   page.on("pageerror", e => e.message === "Failed to fetch" || errors.push(e.message));

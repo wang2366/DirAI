@@ -3,7 +3,7 @@
 // ones it removed are shown, collapsed, in red (.rv-removed) where they were. Exits 1 on a failure.
 const fs = require("fs");
 const path = require("path");
-const { chromium } = require("playwright");
+const launch = require("./launch");
 const WEB = path.join(__dirname, "..", "web");
 
 const OLD = `<html><body><h1>T</h1><p>keep one</p><p>math $x^2$ kept</p><p>gone A</p><p id="g">gone B</p>
@@ -20,7 +20,7 @@ let failed = 0;
 const check = (ok, what) => { console.log((ok ? "ok   " : "FAIL ") + what); if (!ok) failed++; };
 
 (async () => {
-  const browser = await chromium.launch(fs.existsSync("/opt/pw-browsers/chromium") ? {executablePath: "/opt/pw-browsers/chromium"} : {});
+  const browser = await launch();
   const page = await browser.newPage();
   const errors = [];
   page.on("pageerror", e => e.message === "Failed to fetch" || errors.push(e.message));   // the aborted requests below

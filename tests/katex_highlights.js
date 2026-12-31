@@ -6,7 +6,7 @@
 // box. Exits 1 on a failure.
 const fs = require("fs");
 const path = require("path");
-const { chromium } = require("playwright");
+const launch = require("./launch");
 const WEB = path.join(__dirname, "..", "web");
 
 const OLD = `<html><body><h1>T</h1><p>intro</p>
@@ -87,7 +87,7 @@ async function run(browser, late) {
 }
 
 (async () => {
-  const browser = await chromium.launch(fs.existsSync("/opt/pw-browsers/chromium") ? {executablePath: "/opt/pw-browsers/chromium"} : {});
+  const browser = await launch();
   await run(browser, "prev");    // the marks are made on typeset math
   await run(browser, "katex");   // the same marks: panel.js waits for the math
   await browser.close();

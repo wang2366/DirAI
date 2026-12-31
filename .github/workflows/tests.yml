@@ -16,12 +16,14 @@ jobs:
       - uses: actions/setup-node@v5
         with:
           node-version: "24"
-      - name: Playwright for the 3 browser tests (skipped without it)
-        timeout-minutes: 4       # ~40 s normally
-        run: npm install --no-save playwright && npx playwright install --with-deps chromium
+      - name: Playwright for the 5 browser tests, driving the runner's own Google Chrome
+        # no browser download and no apt: the image has Chrome and its libraries (a slow apt
+        # mirror once timed this step out); without Chrome the browser tests fail, they don't skip
+        timeout-minutes: 3       # ~5 s normally
+        run: npm install --no-save playwright && /usr/bin/google-chrome --version
       - name: Unit tests
         timeout-minutes: 6       # ~1 min normally
-        run: env NODE_PATH="$PWD/node_modules" python3 -m unittest discover -s tests -t . -v
+        run: env NODE_PATH="$PWD/node_modules" PW_CHROMIUM=/usr/bin/google-chrome python3 -m unittest discover -s tests -t . -v
   python36:
     # servers on RHEL 8 clusters run /usr/libexec/platform-python3.6: the code reading transcripts and
     # starting jobs, under that Python (tests/test_py36.py bans newer calls in all of lib/, scripts/, bin/)
