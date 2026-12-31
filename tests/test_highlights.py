@@ -25,15 +25,22 @@ def node_path():
 
 
 class HighlightTest(unittest.TestCase):
-    def test_marks(self):
+    def run_js(self, name):
         np = node_path()
         if np is None:
             self.skipTest("needs node and playwright")
-        run = subprocess.run(["node", os.path.join(HERE, "highlights.js")], env=dict(os.environ, NODE_PATH=np),
+        run = subprocess.run(["node", os.path.join(HERE, name)], env=dict(os.environ, NODE_PATH=np),
                              stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True, timeout=120)
         if "Executable doesn't exist" in run.stdout + run.stderr:
             self.skipTest("needs Playwright's chromium")
         self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+
+    def test_marks(self):
+        self.run_js("highlights.js")
+
+    def test_katex_marks(self):
+        """KaTeX's inline <svg>s are part of their formula (not blocks); math typeset after panel.js started"""
+        self.run_js("katex_highlights.js")
 
 
 if __name__ == "__main__":
