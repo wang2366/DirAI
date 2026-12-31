@@ -222,10 +222,15 @@ def copy_transcripts(root, old, new, data):
 def forget_old_transcripts(st, session):
     """D3c: after a run of a moved agent that replied, delete the old copies of its transcripts (the new
     copy is in use). st: its agents.json entry (changed: "moved_transcripts" dropped)."""
+    import glob
     old = st.pop("moved_transcripts", None) or {}
     for sid, src in old.items():
-        new = _newest(sid)
-        if new and new != src and os.path.isfile(src):
+        if not os.path.isfile(src):
+            continue
+        others = [p for p in glob.glob(os.path.join(dirai_config.TRANSCRIPTS, "*", sid + ".jsonl")) if p != src]
+        # another copy at least as new: the copy is made in the same clock tick as the last write of the
+        # old one can be, so a tie of mtimes counts (max() then picked either one: a flaky test on CI)
+        if others and max(os.path.getmtime(p) for p in others) >= os.path.getmtime(src):
             try:
                 os.remove(src)
                 shutil.rmtree(src[:-len(".jsonl")], ignore_errors=True)
