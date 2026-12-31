@@ -941,6 +941,7 @@
   const grant = always => post("grant", {rules: [...new Set(state.denials.filter(d => !d.blocked).flatMap(d => d.rules))], always});
   // Highlight the blocks that differ from index.html as it was before the agent's latest edit:
   // a leaf block (paragraph, list item, cell, heading, image...) whose content isn't in the old copy.
+  let mathDone = false;   // the page's math is typeset (mathReady() below): the first highlight() and notes wait for it
   const BLOCKS = "p,li,h1,h2,h3,h4,h5,h6,pre,blockquote,figcaption,caption,td,th,dt,dd,summary,img,svg,video,iframe,div";
   const SKIP = "#dirai-status,#dirai-host,[id^=rv-],[id^=na-],.rv-removed,.rv-del,.dirai-colls,script,style";   // #dirai-host, .dirai-colls: added by the server
   const sig = el => el.tagName + "|" + (/^(IMG|VIDEO|IFRAME)$/.test(el.tagName) ? el.getAttribute("src")
@@ -956,27 +957,35 @@
   // TeX (KaTeX keeps it in an annotation), the delimiters are dropped on both sides, and in a block with
   // math all whitespace too (the delimiters may sit on their own lines).
   const MATH_DELIM = /\$\$?|\\[()[\]]/g, TEX_ANY = /\$|\\[([]/;
-  function textSig(el) {
-    if (el.querySelector("[id^=rv-]")) {   // the panel's own parts (the favorite star in the h1) aren't the page's text
-      el = el.cloneNode(true);
-      el.querySelectorAll("[id^=rv-]").forEach(x => x.remove());
-    }
-    let t = el.textContent, math = false;
-    if (el.querySelector(".katex")) {
-      const c = el.cloneNode(true);
-      c.querySelectorAll(".katex-display, .katex").forEach(k => {
-        if (!c.contains(k)) return;   // inside a .katex-display already replaced
-        const tex = k.querySelector('annotation[encoding="application/x-tex"]');
-        k.replaceWith(tex ? tex.textContent : k.textContent);
-      });
-      t = c.textContent, math = true;
-    }
-    return math || TEX_ANY.test(t) ? t.replace(MATH_DELIM, "").replace(/\s+/g, "") : t.replace(/\s+/g, " ").trim();
+  // typeset math: KaTeX's output and MathJax 3's (each formula's outermost element)
+  const MATHBOX = ".katex-display,.katex,mjx-container,.MathJax";
+  const outerMath = el => [...el.querySelectorAll(MATHBOX)].filter(k => !k.parentElement.closest(MATHBOX) || !el.contains(k.parentElement.closest(MATHBOX)));
+  function mathTex(k) {   // a typeset formula's TeX: KaTeX keeps it in an annotation, MathJax 3 in its list of math items
+    const a = k.querySelector('annotation[encoding="application/x-tex"]');
+    if (a) return a.textContent;
+    try { for (const it of window.MathJax.startup.document.math) if (it.typesetRoot === k) return it.math; } catch (e) { /* no MathJax 3 */ }
+    return k.textContent;
   }
+  function textSig(el) {
+    const ks = outerMath(el);
+    let c = el;
+    if (ks.length || el.querySelector("[id^=rv-]")) {
+      c = el.cloneNode(true);
+      outerMath(c).forEach((k, i) => k.replaceWith(mathTex(ks[i])));   // the same formulas, in the same order
+      c.querySelectorAll("[id^=rv-]").forEach(x => x.remove());   // the panel's own parts (the favorite star in the h1) aren't the page's text
+    }
+    const t = c.textContent;
+    return ks.length || TEX_ANY.test(t) ? t.replace(MATH_DELIM, "").replace(/\s+/g, "") : t.replace(/\s+/g, " ").trim();
+  }
+  // A formula is part of its block, never a block of its own: KaTeX draws stretchy parts (\underbrace,
+  // \left|, CD arrows...) as inline <svg>, and MathJax may draw a whole formula as one. Those would be
+  // leaves that never match the untypeset old copy (marked after every run), and the block holding them
+  // would no longer be a leaf (an edit in it never marked).
+  const hasBlock = el => !!el.querySelector(BLOCKS) && [...el.querySelectorAll(BLOCKS)].some(d => !d.closest(MATHBOX));
   // the folder's files (files.js) aren't part of index.html: never compared with it
   const leaves = root => [...root.querySelectorAll(BLOCKS)].filter(el =>
-    !el.closest(SKIP + ",#dirai-files") && !(el.parentElement && el.parentElement.closest("svg")) &&
-    !el.querySelector(BLOCKS) && (el.textContent.trim() || /^(IMG|VIDEO|IFRAME|svg|SVG)$/.test(el.tagName)));
+    !el.closest(SKIP + ",#dirai-files," + MATHBOX) && !(el.parentElement && el.parentElement.closest("svg")) &&
+    !hasBlock(el) && (el.textContent.trim() || /^(IMG|VIDEO|IFRAME|svg|SVG)$/.test(el.tagName)));
   function highlight() {
     fetch("/_review/prev?agent=" + encodeURIComponent(AGENT)).then(r => r.ok ? r.text() : null).then(old => {
       if (old === null) return drawNotes();
@@ -1118,6 +1127,13 @@
     undoPlace = buttons.length ? place : null;   // one observer and listener, also after updatePage()
     if (buttons.length && !undoButtons.on) undoButtons.on = true, undoObs.observe(document.body), addEventListener("resize", () => undoPlace && undoPlace());
   }
+  // Typeset the math in el with the page's own KaTeX auto-render (its default delimiters) or MathJax 3, if it has one
+  function typeset(el) {
+    try {
+      if (typeof window.renderMathInElement === "function") window.renderMathInElement(el, {throwOnError: false});
+      else if (window.MathJax && typeof window.MathJax.typesetPromise === "function") window.MathJax.typesetPromise([el]).catch(() => {});
+    } catch (e) { /* left as TeX */ }
+  }
   // Old blocks with no current twin were removed: show each run of them, collapsed, after the
   // current twin of the old block just before it (or before the first kept block, if none is before).
   function showRemoved(before, twin) {
@@ -1141,6 +1157,7 @@
       if (after) { const at = spot(after); (placed.get(at) || at).after(box); placed.set(at, box); }
       else if (next) spot(next).before(box);
       else document.body.prepend(box);
+      typeset(box);   // the old copy was never typeset: its math is still raw TeX
       runs++, run = [];
     };
     before.forEach(el => {
@@ -1227,7 +1244,23 @@
     el.classList.remove("rv-flash"), void el.offsetWidth, el.classList.add("rv-flash");   // restart the flash
     setTimeout(() => el.classList.remove("rv-flash"), 1900);
   }
-  highlight();
+  // The first comparison and the first sticky notes wait for the page's math to be typeset: panel.js runs
+  // while the page is still parsed, and KaTeX (a deferred script, auto-render in its onload or at
+  // DOMContentLoaded) or MathJax typesets later. Otherwise the marks depend on which comes first, and a
+  // note that splits a text node of raw TeX leaves that formula untypeset.
+  function mathReady() {
+    const parsed = new Promise(res => document.readyState === "loading" ? addEventListener("DOMContentLoaded", () => res(), {once: true}) : res());
+    const cap = ms => new Promise(res => setTimeout(res, ms));   // never wait for long
+    return parsed.then(() => new Promise(res => setTimeout(res, 0))).then(() => {   // after the page's own DOMContentLoaded handlers
+      const mj = window.MathJax && window.MathJax.startup && window.MathJax.startup.promise;
+      if (mj) return Promise.race([mj.catch(() => {}), cap(10000)]);
+      // KaTeX loaded async, or typeset at window load: wait for the load event
+      const katexScript = [...document.scripts].some(s => /katex|auto-render/i.test(s.src));
+      if (katexScript && !document.querySelector(".katex") && document.readyState !== "complete")
+        return Promise.race([new Promise(res => addEventListener("load", () => res(), {once: true})), cap(10000)]);
+    });
+  }
+  mathReady().then(() => { mathDone = true; highlight(); });
 
   // The page updates itself: when a run ends (dirai:run-done) and index.html changed, its new content
   // replaces the old in place. The panel, what is typed in it, the scroll position and which <details>
@@ -1645,6 +1678,7 @@
   const noteMark = id => document.querySelector(`mark.rv-note[data-note="${CSS.escape(id)}"],.rv-svgnote[data-note="${CSS.escape(id)}"]`);
   // marks in the page for the notes on index.html text and on inline diagrams (notes in a file are listed only)
   function drawNotes() {
+    if (!mathDone) return drawNoteList(), renderRequests();   // marks only once the math is typeset (the first highlight() draws them)
     undrawNotes();
     moved = new Set();
     const onPage = noteList.filter(onText);
