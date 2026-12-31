@@ -147,6 +147,9 @@ class MoveTest(unittest.TestCase):
     def test_old_transcript_removed_only_after_a_good_run(self):
         self.move()
         self.assertTrue(os.path.isfile(self.old_a) and os.path.isfile(self.old_c))
+        new_a = os.path.join(agent_move.project_dir(os.path.join(self.root, "X", "A2")), "sA.jsonl")
+        old_t = os.stat(self.old_a).st_mtime_ns     # the copy made in the same clock tick (CI once): a tie
+        os.utime(new_a, ns=(old_t, old_t))
         self.run_agent("X/A2/c", {"role": "system", "time": agents.now(), "text": "Run failed: boom"})
         self.assertTrue(os.path.isfile(self.old_c))              # failed: kept
         self.assertIn("moved_transcripts", self.data()["X/A2/c"])
