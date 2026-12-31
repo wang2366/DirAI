@@ -1,7 +1,7 @@
 // Browser check of the change marks on a page whose math KaTeX typesets (run by test_highlights.py).
 // KaTeX draws stretchy parts (\underbrace, \left|, CD arrows...) as inline <svg>, and it runs from a
-// deferred script, after panel.js has started. A stand-in for KaTeX + auto-render (served late, so it
-// loses the race) puts an <svg> in every formula. Expected: an unchanged formula, displayed or in a list
+// deferred script, after panel.js has started. A stand-in for KaTeX + auto-render puts an <svg> in every
+// formula; it is served once before and once after /_review/prev (the race either way). Expected: an unchanged formula, displayed or in a list
 // item, is never marked; an edited list item with math is; a removed formula is typeset in its Removed
 // box. Exits 1 on a failure.
 const fs = require("fs");
@@ -42,26 +42,31 @@ renderMathInElement(document.body);
 `;
 
 let failed = 0;
-const check = (ok, what) => { console.log((ok ? "ok   " : "FAIL ") + what); if (!ok) failed++; };
+const _check = (ok, what) => { console.log((ok ? "ok   " : "FAIL ") + what); if (!ok) failed++; };
 
-(async () => {
-  const browser = await chromium.launch(fs.existsSync("/opt/pw-browsers/chromium") ? {executablePath: "/opt/pw-browsers/chromium"} : {});
+const sleep = ms => new Promise(res => setTimeout(res, ms));
+// late: which answers last, "katex" (the CDN is slow: KaTeX loses the race) or "prev" (KaTeX cached: it wins)
+async function run(browser, late) {
   const page = await browser.newPage();
   const errors = [];
   page.on("pageerror", e => e.message === "Failed to fetch" || errors.push(e.message));
   await page.route("**/*", async r => {
     const u = new URL(r.request().url());
     if (u.pathname === "/") return r.fulfill({contentType: "text/html; charset=utf-8", body: NOW});
-    if (u.pathname === "/fake-katex.js") {   // the CDN answers after /_review/prev: KaTeX loses the race
-      await new Promise(res => setTimeout(res, 400));
+    if (u.pathname === "/fake-katex.js") {
+      if (late === "katex") await sleep(400);
       return r.fulfill({contentType: "text/javascript; charset=utf-8", body: FAKE_KATEX});
     }
     if (u.pathname === "/_review/panel.js") return r.fulfill({contentType: "text/javascript; charset=utf-8", body: fs.readFileSync(path.join(WEB, "panel.js"), "utf8")});
-    if (u.pathname === "/_review/prev") return r.fulfill({contentType: "text/html; charset=utf-8", body: OLD});
+    if (u.pathname === "/_review/prev") {
+      if (late === "prev") await sleep(400);
+      return r.fulfill({contentType: "text/html; charset=utf-8", body: OLD});
+    }
     return r.abort();
   });
   await page.goto("http://dirai.test/");
   await page.waitForSelector(".rv-removed");
+  const check = (ok, what) => _check(ok, `[${late} last] ${what}`);
 
   check(await page.evaluate(() => document.querySelectorAll("body > .katex-display .katex svg, li .katex svg").length) === 3,
     "the page's formulas are typeset, each with an <svg>");
@@ -78,6 +83,13 @@ const check = (ok, what) => { console.log((ok ? "ok   " : "FAIL ") + what); if (
   check(removed.length === 1 && removed[0].katex && !removed[0].raw, "its formulas are typeset, not raw TeX: " + JSON.stringify(removed));
 
   check(!errors.length, "no errors on the page: " + errors.join("; "));
+  await page.close();
+}
+
+(async () => {
+  const browser = await chromium.launch(fs.existsSync("/opt/pw-browsers/chromium") ? {executablePath: "/opt/pw-browsers/chromium"} : {});
+  await run(browser, "prev");    // the marks are made on typeset math
+  await run(browser, "katex");   // the same marks: panel.js waits for the math
   await browser.close();
   process.exit(failed ? 1 : 0);
 })().catch(e => { console.log("FAIL " + e.stack); process.exit(1); });
