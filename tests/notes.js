@@ -87,8 +87,11 @@ const check = (ok, what) => { console.log((ok ? "ok   " : "FAIL ") + what); if (
   // the late content first (the page's own script, 500 ms after load), then the panel's redraw for it
   let waited = "";
   await page.waitForSelector("#late table", {timeout: 10000}).catch(e => { waited = "late content: " + e.message.split("\n")[0]; });
-  await page.waitForSelector('mark.rv-note[data-note="n6"]', {timeout: 5000}).catch(e => { waited += "; note 6: " + e.message.split("\n")[0]; });
-  const n6 = await page.$$eval('mark.rv-note[data-note="n6"]', ms => ms.map(m => m.textContent).join("|"));
+  // its marks on the text, not the empty pin (.rv-moved) it had while the text wasn't there yet: that
+  // pin matched at once, before the redraw 300 ms after the change (the test failed on a fast machine)
+  const N6 = 'mark.rv-note[data-note="n6"]:not(.rv-moved)';
+  await page.waitForSelector(N6, {timeout: 5000}).catch(e => { waited += "; note 6: " + e.message.split("\n")[0]; });
+  const n6 = await page.$$eval(N6, ms => ms.map(m => m.textContent).join("|"));
   check(/^the first line/.test(n6) && /second line of the late code block$/.test(n6),
         "a note in content built later by the page's script, across an unselectable line number, is drawn" +
         (n6 ? "" : ": " + waited + "; page loads " + loads + "; #late is " + await page.$eval("#late", d => JSON.stringify(d.innerHTML.slice(0, 300))) +
