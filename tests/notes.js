@@ -4,7 +4,7 @@
 // in the box as chips, × leaves one out, and the box may be empty. Exits 1 on a failure.
 const fs = require("fs");
 const path = require("path");
-const { chromium } = require("playwright");
+const launch = require("./launch");
 const WEB = path.join(__dirname, "..", "web");
 
 const PAGE = `<html><body><h1>T</h1><h2>Rates</h2><p>the rates agree to 1e-12 except deck 4.</p>
@@ -40,7 +40,7 @@ let failed = 0;
 const check = (ok, what) => { console.log((ok ? "ok   " : "FAIL ") + what); if (!ok) failed++; };
 
 (async () => {
-  const browser = await chromium.launch(fs.existsSync("/opt/pw-browsers/chromium") ? {executablePath: "/opt/pw-browsers/chromium"} : {});
+  const browser = await launch();
   const page = await browser.newPage();
   const errors = [];
   page.on("pageerror", e => e.message === "Failed to fetch" || errors.push(e.message));
