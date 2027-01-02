@@ -1150,6 +1150,9 @@
         el.childNodes.forEach(n => part.appendChild(document.importNode(n, true)));
         part.querySelectorAll("script").forEach(x => x.remove());
         [part, ...part.querySelectorAll("[id]")].forEach(x => x.removeAttribute("id"));   // the page's ids stay unique
+        // an old inline diagram can't pass for the current one (notes, selections look them up by source)
+        const SRC = ["data-dirai-src", "data-dirai-prefix", "data-dirai-v"];
+        [part, ...part.querySelectorAll("[data-dirai-src]")].forEach(x => SRC.forEach(a => x.removeAttribute(a)));
         box.lastChild.appendChild(part);
       });
       // never inside a table, or a <details> that may be closed; runs after the same spot keep their order
@@ -1621,12 +1624,15 @@
   // A note on an <svg> written in index.html or drawn by the page's script (a Mermaid chart, n.box: the id
   // of what holds it) is drawn the same way; its words in HTML (a Mermaid label in a <foreignObject>)
   // get a <mark>, as on the page.
+  // The inline diagram drawn from file, on the page itself: not a copy in the panel's parts (the old
+  // drawing in a Removed box after a run that redrew it)
+  const liveFig = file => [...document.querySelectorAll("svg[data-dirai-src]")].find(s => s.getAttribute("data-dirai-src") === file && !s.closest(SKIP));
   function drawSvgNote(n) {
     let figs;
-    if (n.file) figs = [...document.querySelectorAll("svg[data-dirai-src]")].filter(s => s.getAttribute("data-dirai-src") === n.file).slice(0, 1);
+    if (n.file) figs = [liveFig(n.file)].filter(Boolean);
     else {
       const hold = n.box && document.getElementById(n.box);
-      figs = !hold ? [] : hold.matches("svg") ? [hold] : [...hold.querySelectorAll("svg")].filter(s => !s.parentElement.closest("svg"));
+      figs = !hold ? [] : hold.matches("svg") ? [hold] : [...hold.querySelectorAll("svg")].filter(s => !s.parentElement.closest("svg") && !s.closest(SKIP));
     }
     if (!figs.length) return false;
     const nodes = [], offs = [];
@@ -1797,7 +1803,7 @@
     if (!n) return;
     hidePop();
     if (op === "go") {
-      const el = noteMark(id) || (n.svg ? [...document.querySelectorAll("svg[data-dirai-src]")].find(s => s.getAttribute("data-dirai-src") === n.file)
+      const el = noteMark(id) || (n.svg ? liveFig(n.file)
         : n.file && jumpTarget("file:" + n.file + (n.lines ? ":" + n.lines[0] : "")));
       return el && go(el);
     }
