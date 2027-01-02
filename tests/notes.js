@@ -183,6 +183,38 @@ const check = (ok, what) => { console.log((ok ? "ok   " : "FAIL ") + what); if (
   check(/You: and deck 5\?/.test(await page.$eval("#rv-notepop", p => p.textContent)), "the reply shows on the note");
 
   check(!errors.length, "no page errors " + errors.join("; "));
+
+  // A run redrew an inline diagram: the page before it (/_review/prev) has the old drawing, with the same
+  // legend, and it is shown in a Removed box just before the current one. The note goes on the current one.
+  const fig = d => `<h2>Fit</h2><p>Kept before the figure.</p><figure><svg data-dirai-src="x.svg" data-dirai-prefix="x-" width="300" height="60">` +
+    `<path d="${d}" stroke="black"/><text x="5" y="50">fit</text><text x="40" y="50">4/π = 1.273</text></svg></figure><p>Kept after it.</p>`;
+  const NOW = `<html><body><h1>T</h1>${fig("M0 0 L300 40")}<script src="/_review/tab_alert.js"></script><script src="/_review/panel.js" data-agent="a"></script></body></html>`;
+  const OLD = `<html><body><h1>T</h1>${fig("M0 0 L300 10")}</body></html>`;
+  const xnotes = [note("x1", 1, "4/π = 1.273", {heading: "Fit", file: "x.svg", svg: true, before: "fit"})];
+  const p2 = await browser.newPage(), errors2 = [];
+  p2.on("pageerror", e => e.message === "Failed to fetch" || errors2.push(e.message));
+  await p2.route("**/*", r => {
+    const u = new URL(r.request().url()), json = o => r.fulfill({contentType: "application/json", body: JSON.stringify(o)});
+    if (u.pathname === "/") return r.fulfill({contentType: "text/html; charset=utf-8", body: NOW});
+    if (u.pathname === "/_review/prev") return r.fulfill({contentType: "text/html; charset=utf-8", body: OLD});
+    const js = u.pathname.match(/^\/_review\/(panel|tab_alert)\.js$/);
+    if (js) return r.fulfill({contentType: "text/javascript; charset=utf-8", body: fs.readFileSync(path.join(WEB, js[1] + ".js"), "utf8")});
+    if (u.pathname === "/_review/state") return json(Object.assign(state(), {thread: [], notes: xnotes}));
+    if (u.pathname === "/_review/notes") return json({ok: true, notes: xnotes});
+    return r.abort();
+  });
+  await p2.goto("http://dirai.test/");
+  await p2.waitForSelector(".rv-removed svg", {timeout: 5000}).catch(() => {});
+  await p2.waitForSelector('.rv-svgnote[data-note="x1"]', {timeout: 5000}).catch(() => {});
+  const x = await p2.evaluate(() => {
+    const t = document.querySelector('tspan.rv-svgnote[data-note="x1"]');
+    return {removed: !!document.querySelector(".rv-removed svg"), old_src: document.querySelectorAll(".rv-removed [data-dirai-src]").length,
+            on: t ? (t.closest(".rv-removed") ? "removed" : t.closest("svg").querySelector("path").getAttribute("d")) : "none"};
+  });
+  check(x.removed, "a redrawn diagram: the old drawing is in a Removed box");
+  check(x.on === "M0 0 L300 40", "a note on it is drawn on the current diagram, not the removed old copy (on: " + x.on + ")");
+  check(x.old_src === 0, "the removed copy doesn't keep data-dirai-src");
+  check(!errors2.length, "no page errors on the redrawn page " + errors2.join("; "));
   await browser.close();
   process.exit(failed ? 1 : 0);
 })().catch(e => { console.log(e); process.exit(1); });
